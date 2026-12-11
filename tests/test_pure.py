@@ -541,6 +541,18 @@ with tempfile.TemporaryDirectory() as tmp:
     check("unconfigured makes no calls", bare.http.calls, [])
     check("is_configured", R.Resonance(bare).is_configured(), False)
 
+    # Built inside the host's loop, it starts a run of its own.
+    R.STARTUP_DELAY_SECONDS = 0
+    fresh_world = World()
+    fresh_world.lb_playlists["w"] = (NOW.isoformat(), "weekly-exploration", [lb_track("boot", "Boot")])
+
+    async def boot():
+        started = R.Resonance(Ctx(fresh_world, folder))
+        await started._startup
+
+    run(boot())
+    check("runs on its own after loading", fresh_world.requests, ["boot"])
+
     # Routes.
     status = run(plugin.handle_route("GET", "search", {}, None))
     check("status route", (status["status"], status["body"]["counts"].get("active")), (200, 1))

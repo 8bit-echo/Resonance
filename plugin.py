@@ -103,6 +103,10 @@ TRUTHY = {"1", "true", "yes", "on", "y"}
 # to scan a new file before it can be found there at all.
 IMPORT_SETTLE_SECONDS = 45
 
+# How long after loading the plugin starts its own first run: long enough for
+# the host to finish initialising it and deliver settings.
+STARTUP_DELAY_SECONDS = 5
+
 log = logging.getLogger("plugin.resonance")
 
 
@@ -866,6 +870,18 @@ class Resonance:
         # Raised by import_finished, lowered only by the settle loop.
         self._landed = False
         self._settle_task: asyncio.Task | None = None
+        # Run shortly after loading, whatever the host does. `run_on_load` was
+        # seen ticking on a first enable but not after a settings save or a
+        # re-enable (v3.4.0), and enabling is the documented "run now" gesture.
+        # A host tick arriving as well is simply skipped by the lock.
+        try:
+            self._startup = asyncio.get_running_loop().create_task(self._start_soon())
+        except RuntimeError:  # no loop: constructed outside the host (tests)
+            self._startup = None
+
+    async def _start_soon(self) -> None:
+        await asyncio.sleep(STARTUP_DELAY_SECONDS)
+        await self._guarded(settling=False)
 
     # -- capabilities -------------------------------------------------------
 
