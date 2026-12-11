@@ -91,11 +91,21 @@ A cleared rating counts as no rating, never as a hate.
 ## Running it now
 
 - `POST /api/v3/plugins/ext/resonance/run` (admin) — start a run.
-- `GET /api/v3/plugins/ext/resonance/search` (admin) — pool counts, missing
-  settings, the weeks consumed.
+- `GET /api/v3/plugins/ext/resonance/search` (admin) — what the panel shows:
+  the last run, counts, tracks on trial with days left, recent log lines.
 - Or toggle the plugin off and on; it runs on load.
 
 ## Watching a run
+
+On the plugin page (admins, plugin enabled): the card's health line says what
+the plugin is doing or how its last run went, and the **Resonance panel**
+under it shows the counts, an **Activity** tab (the last 60 log lines, newest
+first) and an **On trial** tab (each track with its days left, or
+"downloading"). It refreshes every 10 seconds. The panel is `ui/panel.js`,
+declared under `[plugin_ui]`; it runs sandboxed and can only reach the
+`search` route.
+
+From a shell:
 
 ```bash
 tail -f plugins/resonance/tmp/resonance.log

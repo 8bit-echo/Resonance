@@ -17,6 +17,12 @@ interval_minutes = 60
 # Ticks on load, which makes disable -> enable a "run now" gesture.
 run_on_load = true
 
+[plugin_ui]
+# A script DroppedNeedle inlines into a sandboxed panel on the plugin page. It
+# reads the GET /search route below (the only plugin route a panel may call)
+# and shows the last run, what is on trial, and recent log lines.
+entry = "ui/panel.js"
+
 # Routes take only path, method, auth and rate_limit_per_minute on v3.4.0; the
 # documented `description` and `cards` are refused as unknown fields.
 
@@ -27,7 +33,8 @@ method = "POST"
 auth = "admin"
 
 [[route]]
-# Pool status: counts, missing settings, consumed weeks.
+# Status for the panel: last run, counts, tracks on trial, recent activity.
+# Named "search" because that is the route the panel bridge calls.
 path = "search"
 method = "GET"
 auth = "admin"

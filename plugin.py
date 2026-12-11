@@ -38,6 +38,7 @@ did not put there is a candidate for removal, ever.
 """
 
 import asyncio
+import collections
 import hashlib
 import json
 import logging
@@ -174,6 +175,53 @@ def attach_logging(logger: logging.Logger, folders: list[Path]) -> Path | None:
         logger.addHandler(handler)
         return path
     return None
+
+
+# How many recent lines the panel on the plugin page can show.
+ACTIVITY_LINES = 60
+
+
+class ActivityFeed(logging.Handler):
+    """Keeps the last INFO-and-above lines in memory for the plugin page."""
+
+    def __init__(self, size: int = ACTIVITY_LINES) -> None:
+        super().__init__(logging.INFO)
+        self.lines: collections.deque = collections.deque(maxlen=size)
+        setattr(self, LOG_HANDLER_TAG, True)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            message = record.getMessage()
+        except Exception:  # noqa: BLE001 - a bad format string is not worth a crash
+            message = str(record.msg)
+        when = datetime.fromtimestamp(record.created, timezone.utc).isoformat()
+        self.lines.append({"at": when, "level": record.levelname.lower(), "text": message})
+
+    def seed(self, path: Path | None) -> None:
+        """Carry the last lines over from the file log, so a restart (every
+        settings save is one) does not blank the plugin page."""
+        if path is None:
+            return
+        try:
+            with path.open("rb") as handle:
+                handle.seek(0, 2)
+                handle.seek(max(0, handle.tell() - 64 * 1024))
+                tail = handle.read().decode("utf-8", "replace").splitlines()
+        except OSError:
+            return
+        kept = []
+        for line in tail:
+            found = LOG_LINE.match(line)
+            if found and found["level"] != "DEBUG":
+                when = _parse_iso(found["at"].replace(" ", "T"))
+                kept.append({"at": _iso(when) if when else found["at"], "level": found["level"].lower(), "text": found["text"]})
+        self.lines.extend(kept[-(self.lines.maxlen or ACTIVITY_LINES):])
+
+
+# A file-log line, as attach_logging's formatter writes it.
+LOG_LINE = re.compile(r"^(?P<at>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+Z) (?P<level>[A-Z]+) +(?P<text>.*)$")
+# The closing line of a pass, in the file log.
+SUMMARY_LINE = re.compile(r"^(?P<summary>\d+ on trial, .*?)(?: \([\d.]+s\))?$")
 
 
 # ---------------------------------------------------------------------------
@@ -864,6 +912,19 @@ class Resonance:
         self.log = log
         folders = [Path(getattr(ctx, "plugin_dir", ".")), Path(getattr(ctx, "data_dir", "."))]
         self.log_file = attach_logging(log, folders)
+        # After attach_logging, which removes tagged handlers from a previous instance.
+        self.activity = ActivityFeed()
+        self.activity.seed(self.log_file)
+        self.log.addHandler(self.activity)
+        # What the plugin page shows: whether a pass is going, and how the last one ended.
+        self.running = ""
+        self.last: dict = {}
+        for line in reversed(self.activity.lines):
+            found = SUMMARY_LINE.match(line["text"])
+            if found:
+                summary = found["summary"]
+                self.last = {"at": line["at"], "ok": True, "summary": summary, "dry_run": "would be" in summary}
+                break
         self.log.info("resonance loaded%s", f"; logging to {self.log_file}" if self.log_file else "")
         # Non-blocking: a pass that would start while one is running is dropped.
         self._lock = asyncio.Lock()
@@ -923,12 +984,19 @@ class Resonance:
             self.log.debug("a pass is already running; skipping")
             return False
         async with self._lock:
+            self.running = "settling after an import" if settling else "running"
+            outcome: dict = {"ok": True}
             try:
-                await self._run(settling=settling)
+                outcome.update(await self._run(settling=settling) or {})
             except Unavailable as exc:
                 self.log.warning("run stopped: %s", exc)
-            except Exception:  # noqa: BLE001 - one bad pass never kills the loop
+                outcome = {"ok": False, "summary": f"stopped: {exc}"}
+            except Exception as exc:  # noqa: BLE001 - one bad pass never kills the loop
                 self.log.exception("run failed")
+                outcome = {"ok": False, "summary": f"failed: {exc}"}
+            finally:
+                self.running = ""
+            self.last = {"at": _iso(_now()), **outcome}
         return True
 
     async def handle_route(self, method: str, subpath: str, query: dict, body: Any) -> dict:
@@ -943,6 +1011,20 @@ class Resonance:
 
     def is_configured(self) -> bool:
         return not Config(self.ctx.settings).missing()
+
+    def health_check(self) -> dict:
+        """One line for the plugin card: what it is doing, or how the last pass went."""
+        if self.running:
+            return {"status": "ok", "message": f"{self.running.capitalize()}..."}
+        if not self.last:
+            return {"status": "ok", "message": "Waiting for its first run"}
+        when = _parse_iso(self.last.get("at"))
+        stamp = when.strftime("%b %d %H:%M UTC") if when else "?"
+        dry = " (dry run)" if self.last.get("dry_run") else ""
+        return {
+            "status": "ok" if self.last.get("ok") else "error",
+            "message": f"Last run {stamp}{dry}: {self.last.get('summary', '')}",
+        }
 
     # -- state --------------------------------------------------------------
 
@@ -981,23 +1063,47 @@ class Resonance:
         for entry in (state.get("tracks") or {}).values():
             status = str(entry.get("status") or "unknown")
             counts[status] = counts.get(status, 0) + 1
+        now = _now()
+        trial = []
+        for entry in (state.get("tracks") or {}).values():
+            if entry.get("status") not in ("pending", "active"):
+                continue
+            since = _parse_iso(entry.get("active_since"))
+            days_left = None
+            if since is not None:
+                left = timedelta(days=cfg.unrated_grace_days) - (now - since)
+                days_left = max(0, round(left.total_seconds() / 86400, 1))
+            trial.append({
+                "artist": entry.get("artist") or "",
+                "title": entry.get("title") or "",
+                "status": entry.get("status"),
+                "patch": entry.get("patch") or "",
+                "days_left": days_left,
+            })
+        trial.sort(key=lambda item: (item["days_left"] is None, item["days_left"] or 0, item["artist"].lower()))
         return {
             "config": cfg.describe(),
             "missing_settings": cfg.missing(),
+            "dry_run": cfg.dry_run,
+            "grace_days": cfg.unrated_grace_days,
             "log": str(self.log_file or ""),
+            "running": self.running,
+            "last": self.last,
             "last_run": state.get("last_run") or "",
             "consumed": state.get("consumed") or {},
             "counts": counts,
+            "trial": trial,
+            "activity": list(self.activity.lines),
         }
 
     # -- the run ------------------------------------------------------------
 
-    async def _run(self, *, settling: bool) -> None:
+    async def _run(self, *, settling: bool) -> dict:
         cfg = Config(self.ctx.settings)
         missing = cfg.missing()
         if missing:
             self.log.warning("not configured; fill in %s in Settings -> Plugins", ", ".join(missing))
-            return
+            return {"ok": False, "summary": "not configured: " + ", ".join(missing)}
         started = time.monotonic()
         self.log.info("%s starting (%s)", "settling after an import" if settling else "run", cfg.describe())
 
@@ -1027,10 +1133,11 @@ class Resonance:
             prune(tracks)
             if json.dumps(state, sort_keys=True) != before:
                 await self._save_state(state)
-        self.log.info(
-            "%d on trial, +%d new, %d graduated, %d expired, %d waiting (%.1fs)",
-            active, acquired, graduated, expired, kept, time.monotonic() - started,
+        summary = "%d on trial, +%d %s, %d graduated, %d expired, %d waiting" % (
+            active, acquired, "would be requested" if cfg.dry_run else "new", graduated, expired, kept,
         )
+        self.log.info("%s (%.1fs)", summary, time.monotonic() - started)
+        return {"summary": summary, "dry_run": cfg.dry_run}
 
     # -- phase 1: judge what is already on trial ----------------------------
 

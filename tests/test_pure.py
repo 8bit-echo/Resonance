@@ -50,6 +50,7 @@ ACCEPTED = {
     "schedule": {"interval_minutes", "run_on_load"},
     "settings": {"key", "label", "help", "secret"},
     "route": {"path", "method", "auth", "rate_limit_per_minute"},
+    "plugin_ui": {"entry", "pages", "external_url"},
 }
 manifest = tomllib.loads((ROOT / "plugin.toml").read_text())
 check("top-level keys", set(manifest) - ACCEPTED[None], set())
@@ -58,6 +59,9 @@ check("schedule keys", set(manifest["schedule"]) - ACCEPTED["schedule"], set())
 for table in ("settings", "route"):
     for row in manifest[table]:
         check(f"{table} keys", set(row) - ACCEPTED[table], set())
+check("plugin_ui keys", set(manifest["plugin_ui"]) - ACCEPTED["plugin_ui"], set())
+check("panel script exists", (ROOT / manifest["plugin_ui"]["entry"]).is_file(), True)
+check("panel reads the search route", any(r["path"] == "search" and r["method"] == "GET" for r in manifest["route"]), True)
 check("api_version", manifest["plugin"]["api_version"], 2)
 check("settings match DEFAULTS", {s["key"] for s in manifest["settings"]}, set(R.DEFAULTS))
 
@@ -557,6 +561,25 @@ with tempfile.TemporaryDirectory() as tmp:
     status = run(plugin.handle_route("GET", "search", {}, None))
     check("status route", (status["status"], status["body"]["counts"].get("active")), (200, 1))
     check("unknown route", run(plugin.handle_route("GET", "nope", {}, None))["status"], 404)
+    body = status["body"]
+    check("status: trial list", [(t["status"], t["days_left"] is not None) for t in body["trial"]], [("active", True)])
+    check("status: activity carries the summary", any("on trial," in line["text"] for line in body["activity"]), True)
+    check("status: last pass", (body["last"].get("ok"), "on trial" in body["last"].get("summary", "")), (True, True))
+    check("status: not running", body["running"], "")
+    health = plugin.health_check()
+    check("health message", (health["status"], health["message"].startswith("Last run ")), ("ok", True))
+
+    # A restart picks the feed and the last summary back up from the file log.
+    reborn = R.Resonance(Ctx(world, folder))
+    check("feed seeded from the log", len(reborn.activity.lines) > 0, True)
+    check("last pass seeded from the log", "on trial" in reborn.last.get("summary", ""), True)
+
+    # A failing pass is reported as such.
+    plugin.running = "running"
+    check("health while running", plugin.health_check()["message"], "Running...")
+    plugin.running = ""
+    plugin.last = {"at": R._iso(R._now()), "ok": False, "summary": "failed: boom"}
+    check("health after a failure", plugin.health_check()["status"], "error")
     check("log file written", (folder / "tmp" / "resonance.log").exists(), True)
 
 # -- report -------------------------------------------------------------------
