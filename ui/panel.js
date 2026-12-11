@@ -1,20 +1,79 @@
 // Resonance panel for the DroppedNeedle plugin page.
 //
 // DroppedNeedle inlines this script into a sandboxed iframe (no session, no
-// network of its own, about 190px tall). The page answers a few methods over
+// network of its own, 192px tall). The page answers a few methods over
 // postMessage; "search.preview" calls this plugin's GET /search route, which
 // returns Resonance._status(). Refreshes every 10 seconds while visible.
+//
+// Styled with DroppedNeedle's own dark palette (its default theme; midnight is
+// near-identical). The sandbox cannot see which theme the page uses, nor load
+// the page's fonts, so the font stacks fall back to system faces.
 
 (function () {
   "use strict";
 
   var REFRESH_MS = 10000;
+
+  var CSS = [
+    ":root{color-scheme:dark;",
+    "--base-100:#090e0b;--base-200:#121913;--base-300:#192219;--content:#f3f5ef;--muted:#bac9b8;",
+    "--line:#4d604d;--edge:#627662;--primary:#b8ef64;--primary-content:#121a12;",
+    "--info:#b6ddf5;--success:#5fd3a8;--warning:#f4bc65;--error:#ff837a;",
+    "--sans:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;",
+    "--mono:'IBM Plex Mono',ui-monospace,'SF Mono',Menlo,monospace}",
+    "html,body{height:100%}",
+    "body{margin:0;padding:0;background:var(--base-200);color:var(--content);font:13px/1.45 var(--sans);",
+    "-webkit-font-smoothing:antialiased;overflow:hidden}",
+    "#panel-root{height:100%;min-height:0}",
+    ".wrap{height:100%;display:flex;flex-direction:column;gap:8px;padding:10px 12px;box-sizing:border-box}",
+    ".top{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-width:0}",
+    ".when{flex:1 1 120px}",
+    ".when{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}",
+    ".counts{margin-left:auto;display:flex;gap:14px;flex:none}",
+    ".count{display:flex;align-items:baseline;gap:5px;font-size:11px;color:var(--muted);white-space:nowrap}",
+    ".count b{font:600 14px/1 var(--mono);color:var(--content)}",
+    ".count.hot b{color:var(--primary)}",
+    ".badge{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:.5rem;",
+    "font-size:11px;font-weight:600;white-space:nowrap;flex:none;",
+    "background:color-mix(in oklab,var(--tone) 14%,var(--base-200));color:var(--tone)}",
+    ".badge .dot{width:6px;height:6px;border-radius:50%;background:currentColor}",
+    ".badge.live .dot{animation:pulse 1.2s ease-in-out infinite}",
+    "@keyframes pulse{50%{opacity:.25}}",
+    ".note{font-size:12px;color:var(--warning)}",
+    ".bar{display:flex;align-items:center;gap:4px}",
+    ".tab{font:600 12px/1 var(--sans);height:24px;padding:0 10px;border-radius:.5rem;border:0;cursor:pointer;",
+    "background:transparent;color:var(--muted)}",
+    ".tab:hover{background:var(--base-300);color:var(--content)}",
+    ".tab.on{background:var(--primary);color:var(--primary-content)}",
+    ".tab .n{font-family:var(--mono);font-weight:500;margin-left:4px;opacity:.75}",
+    ".sub{margin-left:auto;font-size:11px;color:var(--muted)}",
+    ".list{flex:1;min-height:0;overflow:auto;border-top:1px solid color-mix(in oklab,var(--line) 60%,transparent);",
+    "scrollbar-width:thin;scrollbar-color:var(--line) transparent}",
+    ".row{display:flex;align-items:center;gap:10px;padding:4px 2px;font-size:12px;",
+    "border-bottom:1px solid color-mix(in oklab,var(--line) 35%,transparent)}",
+    ".row:last-child{border-bottom:0}",
+    ".time{flex:none;width:64px;font:11px/1.45 var(--mono);color:var(--muted)}",
+    ".msg{min-width:0;word-break:break-word}",
+    ".msg.warning{color:var(--warning)}.msg.error,.msg.critical{color:var(--error)}",
+    ".track{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
+    ".track b{font-weight:600}.track span{color:var(--muted)}",
+    ".left{flex:none;display:flex;align-items:center;gap:8px;font:11px var(--mono);color:var(--muted)}",
+    ".meter{width:56px;height:4px;border-radius:2px;background:var(--base-300);overflow:hidden}",
+    ".meter i{display:block;height:100%;background:var(--primary)}",
+    ".meter.low i{background:var(--warning)}",
+    ".empty{padding:10px 2px;color:var(--muted);font-size:12px}",
+  ].join("");
+
   var root = document.getElementById("panel-root");
   var pending = {};
   var nextId = 1;
   var tab = "activity";
   var latest = null;
   var problem = "";
+
+  var style = document.createElement("style");
+  style.textContent = CSS;
+  (document.head || document.documentElement).appendChild(style);
 
   // -- talking to the page -------------------------------------------------
 
@@ -58,11 +117,12 @@
 
   // -- helpers ---------------------------------------------------------------
 
-  function el(tag, attrs, children) {
+  function el(tag, cls, children, attrs) {
     var node = document.createElement(tag);
+    if (cls) node.className = cls;
     Object.keys(attrs || {}).forEach(function (key) {
-      if (key === "style") node.style.cssText = attrs[key];
-      else if (key === "onclick") node.onclick = attrs[key];
+      if (key === "onclick") node.onclick = attrs[key];
+      else if (key === "style") node.style.cssText = attrs[key];
       else node.setAttribute(key, attrs[key]);
     });
     (children || []).forEach(function (child) {
@@ -85,110 +145,119 @@
   function clock(iso) {
     var then = new Date(iso);
     if (isNaN(then.getTime())) return "";
-    var sameDay = then.toDateString() === new Date().toDateString();
-    var time = then.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    return sameDay ? time : then.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + time;
+    var time = then.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+    if (then.toDateString() === new Date().toDateString()) return time;
+    return then.toLocaleDateString([], { month: "short", day: "numeric" });
   }
 
-  var COLORS = { info: "#444", warning: "#a15c00", error: "#b42318", critical: "#b42318" };
+  function badge(tone, label, live) {
+    return el("span", "badge" + (live ? " live" : ""), [el("span", "dot"), label], { style: "--tone:var(--" + tone + ")" });
+  }
 
   // -- drawing ---------------------------------------------------------------
 
-  function header(s) {
-    var dot, text;
+  function top(s) {
+    var state, when;
     if (s.running) {
-      dot = "#2563eb";
-      text = s.running.charAt(0).toUpperCase() + s.running.slice(1) + "…";
+      state = badge("info", s.running === "running" ? "Running" : "Settling", true);
+      when = s.running === "running" ? "checking ratings and ListenBrainz" : "looking at fresh imports";
     } else if (s.last && s.last.at) {
-      dot = s.last.ok ? "#16a34a" : "#b42318";
-      text = "Last run " + ago(s.last.at) + (s.last.dry_run ? " (dry run)" : "") + ": " + (s.last.summary || "");
+      state = s.last.ok ? (s.dry_run ? badge("warning", "Dry run") : badge("success", "Idle")) : badge("error", "Last run failed");
+      when = "Last run " + ago(s.last.at) + (s.last.ok ? "" : ": " + (s.last.summary || ""));
     } else {
-      dot = "#9ca3af";
-      text = "No run yet since loading";
+      state = badge("info", "Starting");
+      when = "No run yet since loading";
     }
-    var line = el("div", { style: "display:flex;gap:6px;align-items:baseline" }, [
-      el("span", { style: "flex:none;width:8px;height:8px;border-radius:50%;background:" + dot }),
-      el("span", { style: "font-weight:600" }, [text]),
-    ]);
-    var notes = [];
-    if (s.dry_run) notes.push("Dry run is on: nothing is requested or deleted.");
-    if (s.missing_settings && s.missing_settings.length) notes.push("Missing settings: " + s.missing_settings.join(", "));
-    return el("div", {}, [line].concat(notes.map(function (note) {
-      return el("div", { style: "color:#a15c00;font-size:12px" }, [note]);
-    })));
-  }
-
-  function counts(s) {
     var c = s.counts || {};
-    var parts = [
-      ["on trial", c.active || 0],
-      ["downloading", c.pending || 0],
-      ["kept", c.graduated || 0],
-      ["removed", c.expired || 0],
-    ];
-    return el("div", { style: "display:flex;gap:12px;color:#555;font-size:12px;margin:4px 0" }, parts.map(function (part) {
-      return el("span", {}, [el("b", { style: "color:#111" }, [String(part[1])]), " " + part[0]]);
-    }));
+    var counts = el("div", "counts", [
+      count(c.active || 0, "on trial", true),
+      count(c.pending || 0, "downloading"),
+      count(c.graduated || 0, "kept"),
+      count(c.expired || 0, "removed"),
+    ]);
+    return el("div", "top", [state, el("span", "when", [when], { title: (s.last && s.last.summary) || "" }), counts]);
   }
 
-  function tabs() {
-    function button(id, label) {
-      var on = tab === id;
-      return el("button", {
-        style: "font:inherit;font-size:12px;padding:1px 8px;border-radius:10px;cursor:pointer;border:1px solid " +
-          (on ? "#111;background:#111;color:#fff" : "#ccc;background:#fff;color:#333"),
-        onclick: function () { tab = id; render(); },
-      }, [label]);
+  function count(n, label, hot) {
+    return el("span", "count" + (hot && n ? " hot" : ""), [el("b", "", [String(n)]), label]);
+  }
+
+  function notes(s) {
+    var lines = [];
+    if (s.dry_run) lines.push("Dry run is on: nothing is requested, rated or deleted.");
+    if (s.missing_settings && s.missing_settings.length) lines.push("Missing settings: " + s.missing_settings.join(", "));
+    return lines.map(function (line) { return el("div", "note", [line]); });
+  }
+
+  function bar(s) {
+    function button(id, label, n) {
+      return el("button", "tab" + (tab === id ? " on" : ""), [label, n == null ? null : el("span", "n", [String(n)])], {
+        onclick: function () { tab = id; render(true); },
+      });
     }
-    return el("div", { style: "display:flex;gap:6px;margin:4px 0" }, [
+    var sub = tab === "trial" ? (s.grace_days ? s.grace_days + "-day trial, rate 3★+ to keep" : "") : "newest first";
+    return el("div", "bar", [
       button("activity", "Activity"),
-      button("trial", "On trial (" + ((latest && latest.trial) || []).length + ")"),
+      button("trial", "On trial", (s.trial || []).length),
+      el("span", "sub", [sub]),
     ]);
   }
 
   function activity(s) {
     var lines = (s.activity || []).slice().reverse();
-    if (!lines.length) return el("div", { style: "color:#777" }, ["Nothing logged yet."]);
-    return el("div", {}, lines.map(function (line) {
-      return el("div", { style: "display:flex;gap:8px;font-size:12px;line-height:1.45" }, [
-        el("span", { style: "flex:none;color:#888;font-variant-numeric:tabular-nums" }, [clock(line.at)]),
-        el("span", { style: "color:" + (COLORS[line.level] || "#444") + ";word-break:break-word" }, [line.text]),
+    if (!lines.length) return [el("div", "empty", ["Nothing logged yet."])];
+    return lines.map(function (line) {
+      return el("div", "row", [
+        el("span", "time", [clock(line.at)], { title: new Date(line.at).toLocaleString() }),
+        el("span", "msg " + line.level, [line.text]),
       ]);
-    }));
+    });
   }
 
   function trial(s) {
     var items = s.trial || [];
-    if (!items.length) return el("div", { style: "color:#777" }, ["Nothing on trial."]);
-    return el("div", {}, items.map(function (item) {
-      var right = item.status === "pending" ? "downloading"
-        : item.days_left == null ? "" : item.days_left <= 0 ? "due" : Math.ceil(item.days_left) + "d left";
-      return el("div", { style: "display:flex;gap:8px;font-size:12px;line-height:1.45" }, [
-        el("span", { style: "flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" }, [
-          el("b", {}, [item.artist]), " – " + item.title,
-        ]),
-        el("span", { style: "flex:none;color:" + (item.status === "pending" ? "#2563eb" : "#666") }, [right]),
+    if (!items.length) return [el("div", "empty", ["Nothing on trial. New picks arrive after ListenBrainz's Monday playlists."])];
+    var grace = s.grace_days || 14;
+    return items.map(function (item) {
+      var right;
+      if (item.status === "pending") {
+        right = badge("info", "downloading");
+      } else if (item.days_left == null) {
+        right = el("span", "", [""]);
+      } else {
+        var share = Math.max(0, Math.min(1, item.days_left / grace));
+        right = el("span", "left", [
+          el("span", "meter" + (item.days_left <= 3 ? " low" : ""), [el("i", "", [], { style: "width:" + Math.round(share * 100) + "%" })]),
+          item.days_left <= 0 ? "due" : Math.ceil(item.days_left) + "d",
+        ]);
+      }
+      return el("div", "row", [
+        el("span", "track", [el("b", "", [item.artist]), el("span", "", [" — " + item.title])], {
+          title: item.artist + " — " + item.title + (item.patch ? " (" + item.patch + ")" : ""),
+        }),
+        el("span", "left", [right]),
       ]);
-    }));
+    });
   }
 
-  function render() {
-    var scroll = document.scrollingElement ? document.scrollingElement.scrollTop : 0;
+  function render(resetScroll) {
+    var old = root.querySelector && root.querySelector(".list");
+    var scroll = old && !resetScroll ? old.scrollTop : 0;
     root.textContent = "";
+    var parts;
     if (!latest) {
-      root.appendChild(el("div", { style: "color:#777" }, [problem ? "Could not load status: " + problem : "Loading…"]));
-      return;
+      parts = [el("div", "empty", [problem ? "Could not load status: " + problem : "Loading…"])];
+    } else if (latest.error) {
+      parts = [el("div", "note", ["Status unavailable: " + latest.error])];
+    } else {
+      var list = el("div", "list", tab === "trial" ? trial(latest) : activity(latest));
+      parts = [top(latest)].concat(notes(latest), [bar(latest), list]);
+      if (problem) parts.push(el("div", "note", ["Refresh failed: " + problem]));
     }
-    if (latest.error) {
-      root.appendChild(el("div", { style: "color:#b42318" }, ["Status unavailable: " + latest.error]));
-      return;
-    }
-    root.appendChild(header(latest));
-    root.appendChild(counts(latest));
-    root.appendChild(tabs());
-    root.appendChild(tab === "trial" ? trial(latest) : activity(latest));
-    if (problem) root.appendChild(el("div", { style: "color:#a15c00;font-size:11px;margin-top:4px" }, ["Refresh failed: " + problem]));
-    if (document.scrollingElement) document.scrollingElement.scrollTop = scroll;
+    var wrap = el("div", "wrap", parts);
+    root.appendChild(wrap);
+    var list2 = root.querySelector && root.querySelector(".list");
+    if (list2) list2.scrollTop = scroll;
   }
 
   render();
