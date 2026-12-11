@@ -1,0 +1,115 @@
+[plugin]
+name = "resonance"
+display_name = "Resonance"
+version = "3.0.0"
+api_version = 2
+entrypoint = "plugin:Resonance"
+capabilities = ["scheduler", "subscriber", "publisher"]
+description = "Ephemeral weekly discovery: ListenBrainz picks on trial in Plex, kept or recycled by rating."
+author = "Matt Dickey"
+homepage = "https://github.com/mdickey/resonance"
+
+[schedule]
+# The hourly beat that reads ratings and notices a new ListenBrainz week. The
+# weekly cadence comes from ListenBrainz itself: each weekly playlist is
+# consumed once, the first tick after it appears (Monday).
+interval_minutes = 60
+# Ticks on load, which makes disable -> enable a "run now" gesture.
+run_on_load = true
+
+# Routes take only path, method, auth and rate_limit_per_minute on v3.4.0; the
+# documented `description` and `cards` are refused as unknown fields.
+
+[[route]]
+# Start a run now.
+path = "run"
+method = "POST"
+auth = "admin"
+
+[[route]]
+# Pool status: counts, missing settings, consumed weeks.
+path = "search"
+method = "GET"
+auth = "admin"
+
+# -- connections --------------------------------------------------------------
+
+[[settings]]
+key = "droppedneedle_api_key"
+label = "DroppedNeedle API key"
+help = "Settings -> API keys, scope full_access. Requests and recycles tracks as the admin who made it."
+secret = true
+
+[[settings]]
+key = "droppedneedle_url"
+label = "DroppedNeedle URL"
+help = "As the plugin reaches it, inside the container. Default http://127.0.0.1:8688."
+
+[[settings]]
+key = "plex_url"
+label = "Plex URL"
+help = "e.g. http://192.168.1.10:32400, reachable from inside the DroppedNeedle container."
+
+[[settings]]
+key = "plex_token"
+label = "Plex token"
+help = "Your own account's token: the playlists go in your account and your ratings are read."
+secret = true
+
+[[settings]]
+key = "plex_sections"
+label = "Plex music sections"
+help = "Comma-separated library section ids. Blank = every music section."
+
+[[settings]]
+key = "listenbrainz_token"
+label = "ListenBrainz token"
+help = "listenbrainz.org/settings. Names the account whose weekly picks are used, and sends love/hate feedback."
+secret = true
+
+# -- behaviour ----------------------------------------------------------------
+
+[[settings]]
+key = "playlist_name"
+label = "Discovery playlist"
+help = "Created in Plex. Default: Resonance."
+
+[[settings]]
+key = "graduated_playlist_name"
+label = "Graduated playlist"
+help = "Where kept tracks land in Plex. Blank disables. Default: Resonated."
+
+[[settings]]
+key = "unrated_grace_days"
+label = "Grace period (days)"
+help = "How long an unrated track stays on trial, from when it appears in Plex. Default 14."
+
+[[settings]]
+key = "graduate_rating_min"
+label = "Keep at rating"
+help = "Plex's 0-10 scale, 2 per star. Lower ratings are recycled at once. Default 6 (3 stars)."
+
+[[settings]]
+key = "love_rating_min"
+label = "Love at rating"
+help = "Kept tracks rated this or higher send a ListenBrainz love. Default 8 (4 stars)."
+
+[[settings]]
+key = "hate_rating_max"
+label = "Hate at rating"
+help = "Recycled tracks rated this or lower send a ListenBrainz hate. Default 4 (2 stars)."
+
+[[settings]]
+key = "max_tracks_per_run"
+label = "Max tracks per week"
+help = "Cap on new requests from one week's playlists. Default 30."
+
+[[settings]]
+key = "watched_patches"
+label = "ListenBrainz playlists"
+help = "Comma-separated troi source_patch names. Default: weekly-exploration,weekly-jams."
+
+[[settings]]
+key = "dry_run"
+label = "Dry run"
+help = "true or false. Logs every decision and changes nothing. Default false."
