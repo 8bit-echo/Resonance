@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200" role="img" aria-label="Resonance">
+  <title>Resonance</title>
+  <rect width="200" height="200" rx="44" fill="#192219"/>
+  <circle cx="100" cy="100" r="74" fill="none" stroke="#b8ef64" stroke-width="6" opacity="0.28"/>
+  <circle cx="100" cy="100" r="52" fill="none" stroke="#b8ef64" stroke-width="7" opacity="0.6"/>
+  <circle cx="100" cy="100" r="30" fill="none" stroke="#b8ef64" stroke-width="8"/>
+  <circle cx="100" cy="100" r="11" fill="#b8ef64"/>
+</svg>
