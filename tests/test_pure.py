@@ -295,6 +295,7 @@ class World:
         self.lb_throttle = 0       # answer this many ListenBrainz calls with 429
         self.lb_down = False
         self.plex_down = False
+        self.request_answers = {}  # recording mbid -> HTTP status for its request
 
     def add_library(self, mbid, title, *, added=None, album="Album", index=1, duration=200.0):
         row = {
@@ -337,6 +338,8 @@ class World:
         if path == "/api/v3/library/tracks" and method == "GET":
             q = query.get("q", "").casefold()
             return Response(200, {"items": [r for r in self.library if q in r["title"].casefold()]})
+        if path == "/api/v3/requests/tracks" and body["recording_mbid"] in self.request_answers:
+            return Response(self.request_answers[body["recording_mbid"]], {"error": {"code": "REFUSED"}})
         if path == "/api/v3/requests/tracks":
             if any(r["recording_mbid"] == body["recording_mbid"] for r in self.library):
                 return Response(409, {"error": {"code": "ALREADY_IN_LIBRARY"}})
@@ -651,6 +654,40 @@ with tempfile.TemporaryDirectory() as tmp:
     check("unmatched download stays in the library", (world.removed, "t-lost" in [r["id"] for r in world.library]),
           ([], True))
     check("never downloaded expires", state["never"]["status"], "expired")
+
+    # Picks that DroppedNeedle could not take keep the playlist open; refused ones don't.
+    world = World()
+    world.lb_playlists["wk"] = (NOW.isoformat(), "weekly-exploration", [
+        lb_track("ok", "Ok"), lb_track("flaky", "Flaky"), lb_track("bad", "Bad"),
+    ])
+    world.request_answers = {"flaky": 503, "bad": 422}
+    ctx = Ctx(world, folder)
+    plugin = R.Resonance(ctx)
+    run(plugin.on_tick())
+    check("the rest is requested", world.requests, ["ok"])
+    check("a failed request leaves the week open", ctx.state()["consumed"], {})
+    del world.request_answers["flaky"]
+    run(plugin.on_tick())
+    check("the retry requests what failed", world.requests, ["ok", "flaky"])
+    check("then the week is consumed", ctx.state()["consumed"], {"weekly-exploration": "wk"})
+    check("a refused pick is not tracked", "bad" in ctx.state()["tracks"], False)
+
+    # The cap is the week's, not each tick's.
+    world = World()
+    world.lb_playlists["exp"] = (NOW.isoformat(), "weekly-exploration", [lb_track("e1", "One"), lb_track("e2", "Two")])
+    ctx = Ctx(world, folder, max_tracks_per_run="1")
+    plugin = R.Resonance(ctx)
+    run(plugin.on_tick())
+    world.lb_playlists["jams"] = (NOW.isoformat(), "weekly-jams", [lb_track("j1", "Jam")])
+    run(plugin.on_tick())
+    check("a late playlist shares the cap", world.requests, ["e1"])
+    check("and is consumed", ctx.state()["consumed"], {"weekly-exploration": "exp", "weekly-jams": "jams"})
+
+    # A playlist that stopped being generated doesn't use up later weeks' cap.
+    world.lb_playlists["exp"] = (ago(30), "weekly-exploration", world.lb_playlists["exp"][2])
+    world.lb_playlists["jams2"] = ((NOW + timedelta(seconds=1)).isoformat(), "weekly-jams", [lb_track("j2", "Jam Two")])
+    run(plugin.on_tick())
+    check("a stale playlist's picks don't count", world.requests, ["e1", "j2"])
 
 # -- report -------------------------------------------------------------------
 
