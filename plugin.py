@@ -668,6 +668,12 @@ def _same_number(want: Any, got: Any) -> bool:
         return True
 
 
+def _same_artist(want: str, name: str) -> bool:
+    """Whether one artist credit names the other, by whole words: "Yes" is in
+    "Yes and Friends", but not in "Yesterday's Kids"."""
+    return f" {want} " in f" {name} " or f" {name} " in f" {want} "
+
+
 def match_plex(want: dict, candidates: list[dict]) -> tuple[dict | None, str]:
     """Pick the Plex item that is the track DroppedNeedle imported.
 
@@ -675,9 +681,10 @@ def match_plex(want: dict, candidates: list[dict]) -> tuple[dict | None, str]:
     track_number, disc_number, duration_seconds). Answers the match, or None
     and a reason worth logging.
 
-    Two tiers. The strict one needs title, album and track number to agree; the
-    loose one, for an album Plex titles differently, needs title, artist and a
-    known duration. Either way, exactly one candidate or nothing.
+    Two tiers. The strict one needs title and album to agree, and the track and
+    disc numbers too wherever both sides have them; the loose one, for an album
+    Plex titles differently, needs title, artist and a known duration. Either
+    way, exactly one candidate or nothing.
     """
     title = norm_text(want.get("title"), strip_feat=True)
     if not title:
@@ -708,7 +715,7 @@ def match_plex(want: dict, candidates: list[dict]) -> tuple[dict | None, str]:
         if _duration_ok(want.get("duration_seconds"), c.get("duration_seconds"), required=True)
         and artist
         and any(
-            artist in norm_text(name, strip_feat=True) or norm_text(name, strip_feat=True) in artist
+            _same_artist(artist, norm_text(name, strip_feat=True))
             for name in c.get("artists") or []
             if norm_text(name, strip_feat=True)
         )
