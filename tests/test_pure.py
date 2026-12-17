@@ -2,7 +2,7 @@
 
 plugin.py imports only the standard library, so it loads directly. The pure
 parts are tested as functions; the run is tested end to end against fakes of
-the three HTTP APIs, through the same ctx the host's Python helper builds.
+the three HTTP APIs and of the ctx the host's Python helper builds.
 
 Run:  python3 tests/test_pure.py
 """
@@ -64,6 +64,10 @@ check("panel script exists", (ROOT / manifest["plugin_ui"]["entry"]).is_file(), 
 check("panel reads the search route", any(r["path"] == "search" and r["method"] == "GET" for r in manifest["route"]), True)
 check("api_version", manifest["plugin"]["api_version"], 2)
 check("settings match DEFAULTS", {s["key"] for s in manifest["settings"]}, set(R.DEFAULTS))
+check("credentials are secret", {s["key"] for s in manifest["settings"] if s.get("secret")},
+      {k for k in R.DEFAULTS if k.endswith(("_token", "_api_key"))})
+readme = (ROOT / "README.md").read_text()
+check("README documents every setting", [k for k in R.DEFAULTS if f"`{k}`" not in readme], [])
 
 # release-please bumps each of these; they only ever move together.
 versions = {
@@ -98,7 +102,7 @@ check("patch list", R.Config({"watched_patches": "a, b ,,c"}).watched_patches, (
 check("url trailing slash", R.Config({"plex_url": "http://p:32400/"}).plex_url, "http://p:32400")
 check("dn url default", R.Config({}).droppedneedle_url, "http://127.0.0.1:8688")
 check(
-    "missing lists the secrets",
+    "missing lists the required settings",
     R.Config({}).missing(),
     ["droppedneedle_api_key", "plex_url", "plex_token", "listenbrainz_token"],
 )
@@ -110,6 +114,17 @@ class Hostile:
 
 
 check("broken mapping still yields defaults", R.Config(Hostile()).unrated_grace_days, 14)
+
+
+class Recording(dict):
+    def get(self, key, default=None):
+        self.asked = getattr(self, "asked", set()) | {key}
+        return super().get(key, default)
+
+
+seen = Recording()
+R.Config(seen)
+check("Config reads every setting", set(R.DEFAULTS) - seen.asked, set())
 
 # -- ListenBrainz shapes --------------------------------------------------------
 
