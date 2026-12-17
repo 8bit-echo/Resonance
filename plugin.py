@@ -329,6 +329,10 @@ class Unavailable(RuntimeError):
     """A remote API refused, moved or failed. Degrade, don't crash."""
 
 
+class Missing(Unavailable):
+    """The remote API has nothing at that address (404)."""
+
+
 def _label(entry: dict, mbid: str = "") -> str:
     return f"{entry.get('artist') or '?'} - {entry.get('title') or mbid or '?'}"
 
@@ -718,6 +722,8 @@ class Plex:
             raise Unavailable(f"Plex {method} {endpoint}: {exc}") from exc
         if response.status_code == 401:
             raise Unavailable("Plex refused the token (401)")
+        if response.status_code == 404:
+            raise Missing(f"Plex {method} {endpoint} answered 404")
         if not 200 <= response.status_code < 300:
             raise Unavailable(f"Plex {method} {endpoint} answered {response.status_code}")
         if not response.content:
@@ -1178,10 +1184,19 @@ class Resonance:
 
             try:
                 rating = await plex.rating(str(entry["item_id"]))
+            except Missing:
+                # Deleted in Plex, or given a new key by a rescan. Match it
+                # again; the grace clock keeps running from active_since.
+                self.log.info("plex item %s for %s is gone; matching it again", entry["item_id"], label)
+                entry.pop("item_id", None)
+                kept += 1
+                continue
             except Unavailable as exc:
-                # Unreadable is silence, never a verdict.
+                # Unreadable is not silence: an outage must not run out anyone's
+                # grace period, so the track waits for a rating that can be read.
                 self.log.debug("rating lookup failed for %s: %s", label, exc)
-                rating = None
+                kept += 1
+                continue
             verdict = decide(rating, active_since, cfg, now)
 
             if verdict == GRADUATE:
