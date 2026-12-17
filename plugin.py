@@ -26,10 +26,10 @@ Four surfaces are in play, because no single one is enough:
     write a Plex playlist, and ratings given in Plexamp never reach it;
   * ListenBrainz's API supplies the weekly picks and takes the feedback.
 
-v3 runs a plugin as its own process and offers no way into the server's code,
-which is what v2 Resonance was built on. Everything it used to borrow from the
-host - users, linked accounts, Plex credentials, the library catalogue - now
-arrives as settings, the secret ones encrypted by the host.
+DroppedNeedle runs a plugin as its own process and offers no way into the
+server's code. Everything Resonance needs from the host - who it acts for,
+the Plex and ListenBrainz credentials, the library catalogue - arrives as
+settings (the secret ones encrypted by the host) or over the REST API.
 
 "Ephemeral" is a lifecycle, not a directory. DroppedNeedle places every import
 into its first library root, so isolation is by provenance instead: Resonance
@@ -98,8 +98,6 @@ STALE_AFTER_DAYS = 8
 STATE_KEY = "state"
 # Where an unreadable state value is kept before it is replaced.
 STATE_BACKUP_KEY = "state_unreadable"
-# Where v2 Resonance kept it: a file in the plugin folder. Read once, to migrate.
-LEGACY_STATE_FILE = "state"
 
 TRUTHY = {"1", "true", "yes", "on", "y"}
 # What turns the graduated playlist off. A blank value means the default, the
@@ -617,8 +615,7 @@ def newest_per_patch(playlists: list[dict], patches: tuple[str, ...]) -> dict[st
 # ---------------------------------------------------------------------------
 # Plex.
 #
-# v2 matched a DroppedNeedle file to a Plex item by path. v3's API does not
-# expose file paths, and Plex's own MusicBrainz guid is not the recording id
+# DroppedNeedle's API does not expose file paths, and Plex's own MusicBrainz guid is not the recording id
 # ListenBrainz uses, so a track is matched on what both sides do agree on:
 # title, album, track number, duration and artist. A match is accepted only
 # when exactly one Plex item fits; a wrong item would read somebody else's
@@ -872,30 +869,6 @@ TERMINAL = ("graduated", "expired")
 TOMBSTONE_DAYS = 180
 
 
-def migrate_v2(legacy: dict, user_id: str) -> dict:
-    """Turn v2's per-user state file into v3's single-user blob.
-
-    v2 recorded file ids from a catalogue v3 no longer has, so those are dropped
-    from tracks still on trial and found again by recording. Plex item ids are
-    kept: Plex did not change.
-    """
-    users = (legacy or {}).get("users") if isinstance(legacy, dict) else None
-    if not isinstance(users, dict):
-        return {}
-    record = users.get(user_id)
-    if record is None and len(users) == 1:
-        record = next(iter(users.values()))
-    if not isinstance(record, dict):
-        return {}
-    tracks = record.get("tracks") or {}
-    for entry in tracks.values():
-        if entry.get("status") not in TERMINAL:
-            entry.pop("file_id", None)
-            entry.pop("file_path", None)
-        entry.pop("file_store", None)
-    return {"tracks": tracks, "last_run": record.get("last_run") or "", "consumed": {}}
-
-
 def prune(tracks: dict) -> int:
     """Drop tombstones old enough to have stopped earning their keep."""
     cutoff = _now() - timedelta(days=TOMBSTONE_DAYS)
@@ -1081,7 +1054,7 @@ class Resonance:
 
     # -- state --------------------------------------------------------------
 
-    async def _load_state(self, user_id: str, *, dry_run: bool = False) -> dict:
+    async def _load_state(self, *, dry_run: bool = False) -> dict:
         raw = await self.ctx.state_get(STATE_KEY)
         if raw:
             try:
@@ -1098,18 +1071,7 @@ class Resonance:
             )
             if not dry_run:
                 await self.ctx.state_set(STATE_BACKUP_KEY, raw)
-            return {}
-        legacy_path = Path(self.ctx.plugin_dir) / LEGACY_STATE_FILE
-        try:
-            legacy = json.loads(legacy_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
-        state = migrate_v2(legacy, user_id)
-        if state:
-            self.log.info(
-                "migrated %d tracked recording(s) from the v2 state file %s", len(state["tracks"]), legacy_path
-            )
-        return state
+        return {}
 
     async def _save_state(self, state: dict) -> None:
         await self.ctx.state_set(STATE_KEY, json.dumps(state, separators=(",", ":"), sort_keys=True))
@@ -1173,7 +1135,7 @@ class Resonance:
         dn = DroppedNeedle(self.ctx.http, cfg)
         me = await dn.me()
         user_id = str(me.get("id") or "")
-        state = await self._load_state(user_id, dry_run=cfg.dry_run)
+        state = await self._load_state(dry_run=cfg.dry_run)
         before = json.dumps(state, sort_keys=True)
         tracks: dict = state.setdefault("tracks", {})
         client_id = state.setdefault(

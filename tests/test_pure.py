@@ -213,7 +213,7 @@ check("unrated nothing", R.feedback_score(None, cfg), None)
 
 # -- state --------------------------------------------------------------------
 
-section("prune / migrate")
+section("prune")
 
 pool = {
     "a": {"status": "expired", "decided_at": (NOW - timedelta(days=200)).isoformat()},
@@ -222,25 +222,6 @@ pool = {
 }
 check("prune drops old tombstones", R.prune(pool), 1)
 check("prune keeps the rest", sorted(pool), ["b", "c"])
-
-legacy = {
-    "users": {
-        "u1": {
-            "last_run": "2026-11-10T00:00:00+00:00",
-            "tracks": {
-                "p": {"status": "pending", "file_id": "f", "file_store": "native", "file_path": "/x"},
-                "g": {"status": "graduated", "file_id": "f2", "file_store": "native", "item_id": "9"},
-            },
-        }
-    }
-}
-migrated = R.migrate_v2(json.loads(json.dumps(legacy)), "someone-else")
-check("single user taken whatever the id", sorted(migrated["tracks"]), ["g", "p"])
-check("pending loses v2 file id", "file_id" in migrated["tracks"]["p"], False)
-check("store dropped", "file_store" in migrated["tracks"]["g"], False)
-check("plex item kept", migrated["tracks"]["g"]["item_id"], "9")
-check("consumed starts empty", migrated["consumed"], {})
-check("garbage legacy", R.migrate_v2({"users": "x"}, "u"), {})
 
 # -- Plex matching ------------------------------------------------------------
 
@@ -578,12 +559,6 @@ with tempfile.TemporaryDirectory() as tmp:
     run(plugin.on_tick())
     check("lb outage still publishes", world.plex_playlist("Resonance"), ["p4"])
     world.lb_down = False
-
-    # The v2 state file is migrated when the host has none.
-    ctx2 = Ctx(World(), folder)
-    (folder / "state").write_text(json.dumps(legacy))
-    loaded = run(R.Resonance(ctx2)._load_state("u1"))
-    check("v2 state migrated", sorted(loaded.get("tracks", {})), ["g", "p"])
 
     # Not configured: says so, touches nothing.
     bare = Ctx(World(), folder, plex_token="")
