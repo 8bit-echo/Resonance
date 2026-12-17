@@ -301,6 +301,7 @@ class World:
         self.lb_throttle = 0       # answer this many ListenBrainz calls with 429
         self.lb_down = False
         self.plex_down = False
+        self.plex_playlists_down = False
         self.request_answers = {}  # recording mbid -> HTTP status for its request
 
     def add_library(self, mbid, title, *, added=None, album="Album", index=1, duration=200.0):
@@ -362,7 +363,7 @@ class World:
         return Response(404)
 
     def _plex(self, method, path, query):
-        if self.plex_down:
+        if self.plex_down or (self.plex_playlists_down and path.startswith("/playlists")):
             return Response(500)
         if path == "/":
             return Response(200, {"MediaContainer": {"machineIdentifier": "mach"}})
@@ -643,6 +644,22 @@ with tempfile.TemporaryDirectory() as tmp:
     run(plugin.on_tick())
     entry = ctx.state()["tracks"]["moved"]
     check("and is matched again", (entry["status"], entry["item_id"], entry["active_since"]), ("active", "p9", since))
+
+    # A graduated track Plex couldn't add to the playlist is added on a later pass.
+    world = World()
+    world.add_library("keep", "Keep")
+    world.add_plex("p5", "Keep", rating=10.0)
+    ctx = Ctx(world, folder)
+    seed(ctx, {"keep": {"status": "active", "first_seen": ago(3), "active_since": ago(2),
+                        "track_id": "t-keep", "item_id": "p5", "title": "Keep", "artist": "Artist"}})
+    plugin = R.Resonance(ctx)
+    world.plex_playlists_down = True
+    run(plugin.on_tick())
+    check("graduates while the playlist is down", ctx.state()["tracks"]["keep"]["status"], "graduated")
+    world.plex_playlists_down = False
+    run(plugin.on_tick())
+    check("joins the graduated playlist later", world.plex_playlist("Resonated"), ["p5"])
+    check("and only once", ("playlist_due" in ctx.state()["tracks"]["keep"], world.feedback), (False, [("keep", 1)]))
 
     # What a pass did is saved even when a later phase fails.
     world = World()

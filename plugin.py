@@ -1195,7 +1195,6 @@ class Resonance:
         not time on trial.
         """
         now = _now()
-        graduated_items: list[str] = []
         graduated = expired = kept = 0
         abandon_after = timedelta(days=cfg.unrated_grace_days * 2)
 
@@ -1261,8 +1260,9 @@ class Resonance:
                     entry["status"] = "graduated"
                     entry["decided_at"] = _iso(now)
                     entry["rating"] = rating
+                    if cfg.graduated_playlist_name:
+                        entry["playlist_due"] = True
                     await self._send_feedback(lb, mbid, entry, score)
-                graduated_items.append(str(entry["item_id"]))
                 graduated += 1
             elif verdict == EXPIRE:
                 reason = (
@@ -1273,12 +1273,27 @@ class Resonance:
             else:
                 kept += 1
 
-        if graduated_items and cfg.graduated_playlist_name and not cfg.dry_run:
-            try:
-                await plex.append_to_playlist(cfg.graduated_playlist_name, graduated_items)
-            except Unavailable as exc:  # the music is kept either way
-                self.log.warning("could not update %r: %s", cfg.graduated_playlist_name, exc)
+        await self._add_to_graduated(cfg, plex, tracks)
         return graduated, expired, kept
+
+    async def _add_to_graduated(self, cfg: Config, plex: Plex, tracks: dict) -> None:
+        """Add graduated tracks to the graduated playlist, or remember to.
+
+        `playlist_due` is set when a track graduates and cleared only once Plex
+        has taken it, so a failed write is retried on the next pass.
+        """
+        due = [entry for entry in tracks.values() if entry.get("playlist_due")]
+        if not due or not cfg.graduated_playlist_name or cfg.dry_run:
+            return
+        items = [str(entry["item_id"]) for entry in due if entry.get("item_id")]
+        try:
+            if items:
+                await plex.append_to_playlist(cfg.graduated_playlist_name, items)
+        except Unavailable as exc:  # the music is kept either way; the list catches up
+            self.log.warning("could not update %r (will retry): %s", cfg.graduated_playlist_name, exc)
+            return
+        for entry in due:
+            entry.pop("playlist_due", None)
 
     async def _attach_track(self, dn: DroppedNeedle, mbid: str, entry: dict) -> None:
         """Link a requested recording to the library track imported for it.
