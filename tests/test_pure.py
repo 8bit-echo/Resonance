@@ -65,6 +65,15 @@ check("panel reads the search route", any(r["path"] == "search" and r["method"] 
 check("api_version", manifest["plugin"]["api_version"], 2)
 check("settings match DEFAULTS", {s["key"] for s in manifest["settings"]}, set(R.DEFAULTS))
 
+# release-please bumps each of these; they only ever move together.
+versions = {
+    "plugin.toml": manifest["plugin"]["version"],
+    "plugin.py": R.VERSION,
+    "version.txt": (ROOT / "version.txt").read_text().strip(),
+    ".release-please-manifest.json": json.loads((ROOT / ".release-please-manifest.json").read_text())["."],
+}
+check("one version everywhere", set(versions.values()), {manifest["plugin"]["version"]})
+
 # -- settings -----------------------------------------------------------------
 
 section("settings")

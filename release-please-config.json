@@ -11,6 +11,10 @@
           "type": "toml",
           "path": "plugin.toml",
           "jsonpath": "$.plugin.version"
+        },
+        {
+          "type": "generic",
+          "path": "plugin.py"
         }
       ]
     }

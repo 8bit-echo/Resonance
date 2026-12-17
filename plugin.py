@@ -76,8 +76,11 @@ DEFAULTS = {
     "dry_run": "false",
 }
 
+# Kept in step with plugin.toml by release-please (the marker below); never by hand.
+VERSION = "3.0.1"  # x-release-please-version
+
 LISTENBRAINZ_API = "https://api.listenbrainz.org/1"
-LISTENBRAINZ_USER_AGENT = "Resonance/3.0 (+https://github.com/8bit-echo/resonance)"
+LISTENBRAINZ_USER_AGENT = f"Resonance/{VERSION} (+https://github.com/8bit-echo/resonance)"
 # How long any one call to DroppedNeedle, Plex or ListenBrainz may take.
 HTTP_TIMEOUT = 30.0
 # The longest a rate-limited ListenBrainz call waits before its one retry.
@@ -751,7 +754,7 @@ class Plex:
         self.headers = {
             "X-Plex-Token": cfg.plex_token,
             "X-Plex-Product": "Resonance",
-            "X-Plex-Version": "3.0",
+            "X-Plex-Version": VERSION,
             "X-Plex-Client-Identifier": client_id,
             "Accept": "application/json",
         }
