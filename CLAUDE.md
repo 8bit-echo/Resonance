@@ -18,6 +18,16 @@ python3 tests/test_pure.py     # the whole suite; no deps, no host, no network
 
 `tests/test_pure.py` is a plain script that accumulates failures and exits non-zero. It loads `plugin.py` by path, which only works because **`plugin.py` imports nothing but the standard library** — not even `droppedneedle_plugin` (routes return plain `{"status", "body"}` dicts, which the helper accepts). Keep it that way. The `manifest` section checks `plugin.toml` against the keys the v3.4.0 parser accepts; the `run` section drives whole passes against a fake `World` (DroppedNeedle + Plex + ListenBrainz behind one fake `http`) and a fake `ctx` with `state_get`/`state_set`.
 
+## Releasing
+
+DroppedNeedle installs a plugin from its repository's **latest GitHub release** (the default branch only when there are none), and **Update** moves to the newest release. Releases are automated with release-please (`.github/workflows/release.yml`, `release-please-config.json`, `.release-please-manifest.json`):
+
+- **Commit subjects must be Conventional Commits**, because they choose the bump and write `CHANGELOG.md`: `fix:` → patch, `feat:` → minor, `feat!:` or a `BREAKING CHANGE:` footer → major. `docs:`, `test:`, `ci:`, `chore:`, `refactor:` release nothing on their own. With squash merges, the PR title is the commit.
+- Every push to `main` updates one open release PR. **Merging it** bumps `[plugin] version` in `plugin.toml`, tags `v<version>` and publishes the release. Don't edit `version` or the manifest by hand.
+- Never move or delete a published tag (pinned installs stay on it), and never leave the repo with no release (Update stops for plain-URL installs).
+- Put manual upgrade steps (like the v2 `state` file) in the release notes: updates run with no other instructions.
+- `.github/workflows/ci.yml` runs the test suite on every push and PR. The release PR is opened with `GITHUB_TOKEN`, which does not trigger CI on it; it only changes the version and changelog, and CI runs again when it lands on `main`.
+
 To exercise against the real host: set `dry_run = true` in Settings → Plugins, then toggle the plugin off and on (`run_on_load = true` makes that "run now"), or `POST /api/v3/plugins/ext/resonance/run`. To exercise from the host shell without the server, load `plugin.py` and the SDK's `HttpClient` by path and feed real settings through `secret run` (never print the tokens). The admin API key is refused `/api/v3/plugins`, so manifest errors only show in `docker logs droppedneedle`.
 
 ## Architecture
