@@ -179,7 +179,7 @@ These four are required; the rest are optional.
 | Setting | Default | What it does |
 |---|---|---|
 | **Discovery playlist**<br>`playlist_name` | `Resonance` | The Plex playlist of tracks currently on trial. Resonance rebuilds it as tracks arrive and leave; when nothing is on trial it is removed. |
-| **Graduated playlist**<br>`graduated_playlist_name` | `Resonated` | Kept tracks are added here, and stay. Leave blank to not keep a list. |
+| **Graduated playlist**<br>`graduated_playlist_name` | `Resonated` | Kept tracks are added here, and stay. Set to `off` to not keep a list (blank means the default). |
 
 Both playlists are managed by Resonance. If you delete the discovery playlist by
 hand, it is recreated on the next hourly run.

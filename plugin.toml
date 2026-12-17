@@ -84,7 +84,7 @@ help = "Created in Plex. Default: Resonance."
 [[settings]]
 key = "graduated_playlist_name"
 label = "Graduated playlist"
-help = "Where kept tracks land in Plex. Blank disables. Default: Resonated."
+help = "Where kept tracks land in Plex. off disables. Default: Resonated."
 
 [[settings]]
 key = "unrated_grace_days"
