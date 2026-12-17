@@ -1,8 +1,12 @@
 name: Release
 
-# Every push to main updates one open release PR (version bump in plugin.toml
-# plus CHANGELOG.md). Merging that PR tags v<version> and publishes the GitHub
-# release, which is what DroppedNeedle installs from the plain repository URL.
+# Every push to main updates one open release PR: the version in plugin.toml,
+# version.txt and the VERSION line in plugin.py, plus CHANGELOG.md. Merging
+# that PR tags v<version> and publishes the GitHub release, which is what
+# DroppedNeedle installs from the plain repository URL.
+#
+# Opening the PR with GITHUB_TOKEN needs Settings -> Actions -> General ->
+# "Allow GitHub Actions to create and approve pull requests".
 
 on:
   push:
