@@ -413,7 +413,7 @@ class Ctx:
         }
         self.http = world
         self.plugin_dir = folder
-        self.data_dir = folder
+        self.data_dir = folder / "data"
         self.store = {}
 
     async def state_get(self, key):
@@ -580,7 +580,7 @@ with tempfile.TemporaryDirectory() as tmp:
     plugin.running = ""
     plugin.last = {"at": R._iso(R._now()), "ok": False, "summary": "failed: boom"}
     check("health after a failure", plugin.health_check()["status"], "error")
-    check("log file written", (folder / "tmp" / "resonance.log").exists(), True)
+    check("log file written to the data folder", (folder / "data" / "logs" / "resonance.log").exists(), True)
 
 # -- report -------------------------------------------------------------------
 

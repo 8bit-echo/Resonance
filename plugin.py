@@ -117,17 +117,18 @@ log = logging.getLogger("plugin.resonance")
 # Every interesting decision this plugin makes is a deletion, so a run that goes
 # wrong invisibly is the one failure it cannot afford. The host keeps the
 # plugin's stderr in the server log; Resonance also tees every record, debug
-# included, into a file beside plugin.py, which the docker-compose bind mount
+# included, into a file in the plugin's data folder, which the plugins volume
 # makes readable from the host:
 #
-#     tail -f plugins/resonance/tmp/resonance.log
+#     tail -f plugins/.data/resonance/logs/resonance.log
 #
-# If the plugin folder is not writable it falls back to the plugin's data
-# folder. Nothing here is allowed to be fatal: no file means no file log, not
-# no plugin.
+# The data folder, not the code folder: an install, update or Remove replaces
+# the code folder, and the log has to outlive those. If the data folder is not
+# writable it falls back to the code folder. Nothing here is allowed to be
+# fatal: no file means no file log, not no plugin.
 # ---------------------------------------------------------------------------
 
-LOG_DIR = "tmp"
+LOG_DIR = "logs"
 LOG_FILE = "resonance.log"
 LOG_MAX_BYTES = 2 * 1024 * 1024
 LOG_BACKUPS = 3
@@ -910,7 +911,7 @@ class Resonance:
     def __init__(self, ctx: Any) -> None:
         self.ctx = ctx
         self.log = log
-        folders = [Path(getattr(ctx, "plugin_dir", ".")), Path(getattr(ctx, "data_dir", "."))]
+        folders = [Path(getattr(ctx, "data_dir", ".")), Path(getattr(ctx, "plugin_dir", "."))]
         self.log_file = attach_logging(log, folders)
         # After attach_logging, which removes tagged handlers from a previous instance.
         self.activity = ActivityFeed()
