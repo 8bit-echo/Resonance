@@ -1,0 +1,22 @@
+name: Release
+
+# Every push to main updates one open release PR (version bump in plugin.toml
+# plus CHANGELOG.md). Merging that PR tags v<version> and publishes the GitHub
+# release, which is what DroppedNeedle installs from the plain repository URL.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: googleapis/release-please-action@v4
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
