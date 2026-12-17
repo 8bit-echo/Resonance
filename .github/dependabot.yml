@@ -1,0 +1,10 @@
+# Keeps the pinned action SHAs current. The ci: prefix keeps these out of the
+# changelog and releases nothing on its own.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: ci
