@@ -306,6 +306,7 @@ class World:
         self.lb_down = False
         self.plex_down = False
         self.plex_playlists_down = False
+        self.garbage = set()       # hosts that answer 200 with a body that isn't JSON
         self.request_answers = {}  # recording mbid -> HTTP status for its request
 
     def add_library(self, mbid, title, *, added=None, album="Album", index=1, duration=200.0):
@@ -328,6 +329,10 @@ class World:
         parts = urlsplit(url)
         query = {**{k: v[0] for k, v in parse_qs(parts.query).items()}, **(params or {})}
         self.calls.append((method, parts.netloc, parts.path))
+        if parts.netloc in self.garbage:
+            response = Response(200)
+            response.content = b"<html>Bad gateway</html>"
+            return response
         if parts.netloc == "dn":
             return self._dn(method, parts.path, query, json, headers or {})
         if parts.netloc == "plex":
@@ -686,6 +691,22 @@ with tempfile.TemporaryDirectory() as tmp:
     ctx.store["state"] = "{not json"
     run(R.Resonance(ctx).on_tick())
     check("unreadable state is kept", ctx.store.get("state_unreadable"), "{not json")
+
+    # An answer that isn't JSON is an outage, not an empty answer.
+    world = World()
+    world.add_library("odd", "Odd")
+    world.add_plex("p7", "Odd")
+    ctx = Ctx(world, folder)
+    seed(ctx, {"odd": {"status": "active", "first_seen": ago(20), "active_since": ago(15),
+                       "track_id": "t-odd", "item_id": "p7", "title": "Odd", "artist": "Artist"}})
+    plugin = R.Resonance(ctx)
+    world.garbage = {"plex"}
+    run(plugin.on_tick())
+    check("garbled Plex is not silence", (ctx.state()["tracks"]["odd"]["status"], world.removed), ("active", []))
+    world.garbage = {"lb"}
+    world.lb_playlists["wk"] = (NOW.isoformat(), "weekly-exploration", [lb_track("new", "New")])
+    run(plugin.on_tick())
+    check("garbled ListenBrainz waits for the week", (world.requests, plugin.last.get("ok")), ([], True))
 
     # Past twice the grace period: downloaded but never matched stays; never downloaded expires.
     world = World()
