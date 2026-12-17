@@ -76,7 +76,7 @@ DEFAULTS = {
 }
 
 LISTENBRAINZ_API = "https://api.listenbrainz.org/1"
-LISTENBRAINZ_USER_AGENT = "Resonance/3.0 (+https://github.com/mdickey/resonance)"
+LISTENBRAINZ_USER_AGENT = "Resonance/3.0 (+https://github.com/8bit-echo/resonance)"
 # The longest a rate-limited ListenBrainz call waits before its one retry.
 RATE_LIMIT_WAIT_MAX = 15.0
 

@@ -7,7 +7,7 @@ entrypoint = "plugin:Resonance"
 capabilities = ["scheduler", "subscriber", "publisher"]
 description = "Ephemeral weekly discovery: ListenBrainz picks on trial in Plex, kept or recycled by rating."
 author = "Matt Dickey"
-homepage = "https://github.com/mdickey/resonance"
+homepage = "https://github.com/8bit-echo/resonance"
 
 [schedule]
 # The hourly beat that reads ratings and notices a new ListenBrainz week. The
