@@ -320,7 +320,7 @@ class Config:
         return (
             f"graduate>={self.graduate_rating_min}, love>={self.love_rating_min}, "
             f"hate<={self.hate_rating_max}, grace={self.unrated_grace_days}d, "
-            f"cap={self.max_tracks_per_run}, patches={','.join(self.watched_patches) or 'none'}"
+            f"cap={self.max_tracks_per_run}, patches={','.join(self.watched_patches)}"
             + (", DRY_RUN" if self.dry_run else "")
         )
 
@@ -829,8 +829,10 @@ class Plex:
         existing = await self.find_playlist(name)
         if existing:
             await self._call("DELETE", f"/playlists/{existing}")
-        if not item_ids:
-            return
+        if item_ids:
+            await self._create_playlist(name, item_ids)
+
+    async def _create_playlist(self, name: str, item_ids: list[str]) -> None:
         machine_id = await self.machine_id()
         await self._call(
             "POST", "/playlists", {"type": "audio", "title": name, "smart": "0", "uri": self._uri(machine_id, item_ids)}
@@ -839,15 +841,11 @@ class Plex:
     async def append_to_playlist(self, name: str, item_ids: list[str]) -> None:
         if not item_ids:
             return
-        machine_id = await self.machine_id()
         existing = await self.find_playlist(name)
         if existing is None:
-            await self._call(
-                "POST",
-                "/playlists",
-                {"type": "audio", "title": name, "smart": "0", "uri": self._uri(machine_id, item_ids)},
-            )
+            await self._create_playlist(name, item_ids)
             return
+        machine_id = await self.machine_id()
         await self._call("PUT", f"/playlists/{existing}/items", {"uri": self._uri(machine_id, item_ids)})
 
 
@@ -866,6 +864,7 @@ class Plex:
 # and stay in the library.
 # ---------------------------------------------------------------------------
 
+ON_TRIAL = ("pending", "active")
 TERMINAL = ("graduated", "expired")
 TOMBSTONE_DAYS = 180
 
@@ -979,6 +978,7 @@ class Resonance:
         # Raised by import_finished, lowered only by the settle loop.
         self._landed = False
         self._settle_task: asyncio.Task | None = None
+        self._run_task: asyncio.Task | None = None
         # Run shortly after loading, whatever the host does. `run_on_load` was
         # seen ticking on a first enable but not after a settings save or a
         # re-enable (v3.4.0), and enabling is the documented "run now" gesture.
@@ -1051,7 +1051,8 @@ class Resonance:
         if subpath == "run" and method == "POST":
             if self._lock.locked():
                 return {"status": 409, "body": {"status": "busy"}}
-            asyncio.create_task(self.on_tick())  # noqa: RUF006 - the lock guards it
+            # Kept on self: the loop holds tasks only weakly. The lock keeps it single.
+            self._run_task = asyncio.create_task(self.on_tick())
             return {"status": 202, "body": {"status": "started"}}
         if subpath == "search" and method == "GET":
             return {"status": 200, "body": await self._status()}
@@ -1114,7 +1115,7 @@ class Resonance:
         try:
             raw = await self.ctx.state_get(STATE_KEY)
             state = json.loads(raw) if raw else {}
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - the status route answers, whatever the state holds
             return {"error": str(exc)}
         counts: dict[str, int] = {}
         for entry in (state.get("tracks") or {}).values():
@@ -1123,7 +1124,7 @@ class Resonance:
         now = _now()
         trial = []
         for entry in (state.get("tracks") or {}).values():
-            if entry.get("status") not in ("pending", "active"):
+            if entry.get("status") not in ON_TRIAL:
                 continue
             since = _parse_iso(entry.get("active_since"))
             days_left = None
@@ -1217,7 +1218,7 @@ class Resonance:
         abandon_after = timedelta(days=cfg.unrated_grace_days * 2)
 
         for mbid, entry in list(tracks.items()):
-            if entry.get("status") not in ("pending", "active"):
+            if entry.get("status") not in ON_TRIAL:
                 continue
             label = _label(entry, mbid)
 
@@ -1225,7 +1226,7 @@ class Resonance:
                 await self._attach_track(dn, mbid, entry)
             if entry.get("track_id") and not entry.get("item_id"):
                 await self._attach_item(plex, entry)
-            if entry.get("status") not in ("pending", "active"):
+            if entry.get("status") not in ON_TRIAL:
                 continue  # settled while attaching (already owned)
 
             active_since = _parse_iso(entry.get("active_since"))
