@@ -50,6 +50,7 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 # ---------------------------------------------------------------------------
 # Defaults. Every setting is a text field, so every value arrives as a string
@@ -77,6 +78,8 @@ DEFAULTS = {
 
 LISTENBRAINZ_API = "https://api.listenbrainz.org/1"
 LISTENBRAINZ_USER_AGENT = "Resonance/3.0 (+https://github.com/8bit-echo/resonance)"
+# How long any one call to DroppedNeedle, Plex or ListenBrainz may take.
+HTTP_TIMEOUT = 30.0
 # The longest a rate-limited ListenBrainz call waits before its one retry.
 RATE_LIMIT_WAIT_MAX = 15.0
 
@@ -353,6 +356,24 @@ class Missing(Unavailable):
     """The remote API has nothing at that address (404)."""
 
 
+async def _request(http, service: str, method: str, url: str, **kwargs: Any):
+    """One HTTP call through the host's client. Any failure to get an answer
+    at all becomes Unavailable; what the answer means is the caller's call."""
+    try:
+        return await http.request(method, url, timeout=HTTP_TIMEOUT, **kwargs)
+    except Exception as exc:  # noqa: BLE001 - connection refused, timeouts, DNS: all just "not now"
+        raise Unavailable(f"{service} {method} {urlsplit(url).path}: {exc}") from exc
+
+
+def _json(response, what: str) -> Any:
+    """The body of a response that has to be JSON. A proxy's error page or a
+    truncated body is Unavailable, never an empty answer."""
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise Unavailable(f"{what} answered something that is not JSON") from exc
+
+
 def _label(entry: dict, mbid: str = "") -> str:
     return f"{entry.get('artist') or '?'} - {entry.get('title') or mbid or '?'}"
 
@@ -379,25 +400,22 @@ class DroppedNeedle:
         self.headers = {"X-Api-Key": cfg.droppedneedle_api_key, "Accept": "application/json"}
 
     async def _call(self, method: str, path: str, **kwargs: Any):
-        try:
-            return await self.http.request(
-                method, f"{self.base}{path}", headers=self.headers, timeout=30.0, **kwargs
-            )
-        except Exception as exc:  # noqa: BLE001 - connection refused, timeouts
-            raise Unavailable(f"DroppedNeedle {method} {path}: {exc}") from exc
+        return await _request(self.http, "DroppedNeedle", method, f"{self.base}{path}", headers=self.headers, **kwargs)
 
     @staticmethod
     def _error(response) -> str:
         try:
-            return str((response.json() or {}).get("error", {}).get("code") or response.status_code)
-        except ValueError:
+            error = (response.json() or {}).get("error")
+        except (ValueError, AttributeError):
             return str(response.status_code)
+        code = error.get("code") if isinstance(error, dict) else error
+        return str(code or response.status_code)
 
     async def me(self) -> dict:
         response = await self._call("GET", "/me")
         if response.status_code != 200:
             raise Unavailable(f"DroppedNeedle /me answered {response.status_code} - is the API key right?")
-        return response.json() or {}
+        return _json(response, "DroppedNeedle /me") or {}
 
     async def tracks_for_recording(self, mbid: str, title: str) -> list[dict]:
         """Library tracks of this recording, newest first."""
@@ -407,7 +425,7 @@ class DroppedNeedle:
         response = await self._call("GET", "/library/tracks", params={"q": query, "limit": "500"})
         if response.status_code != 200:
             raise Unavailable(f"library lookup for {title!r} answered {self._error(response)}")
-        items = (response.json() or {}).get("items") or []
+        items = (_json(response, "library lookup") or {}).get("items") or []
         rows = [item for item in items if str(item.get("recording_mbid") or "") == mbid]
         rows.sort(key=lambda item: float(item.get("date_added") or 0), reverse=True)
         return rows
@@ -431,7 +449,7 @@ class DroppedNeedle:
             # the moment; those, like a 5xx, may pass on their own.
             refused = 400 <= response.status_code < 500 and response.status_code not in (401, 403, 408, 429)
             raise (Rejected if refused else Unavailable)(f"request answered {self._error(response)}")
-        return str((response.json() or {}).get("status") or "queued")
+        return str((_json(response, "track request") or {}).get("status") or "queued")
 
     async def remove_track(self, track_id: str, revision: Any) -> str:
         """Move one track and its file to the recycle bin.
@@ -481,12 +499,9 @@ class ListenBrainz:
         in a burst, so a 429 waits the advertised reset and tries again.
         """
         for attempt in (1, 2):
-            try:
-                response = await self.http.request(
-                    method, f"{LISTENBRAINZ_API}{path}", headers=self.headers, timeout=30.0, **kwargs
-                )
-            except Exception as exc:  # noqa: BLE001
-                raise Unavailable(f"ListenBrainz {path}: {exc}") from exc
+            response = await _request(
+                self.http, "ListenBrainz", method, f"{LISTENBRAINZ_API}{path}", headers=self.headers, **kwargs
+            )
             if response.status_code != 429 or attempt == 2:
                 break
             headers = {str(k).lower(): v for k, v in (response.headers or {}).items()}
@@ -500,7 +515,7 @@ class ListenBrainz:
         return response
 
     async def _get(self, path: str, params: dict | None = None) -> dict:
-        return (await self._send("GET", path, params=params or {})).json() or {}
+        return _json(await self._send("GET", path, params=params or {}), f"ListenBrainz {path}") or {}
 
     async def username(self, state: dict) -> str:
         """Who the token belongs to, asked once per token and remembered."""
@@ -744,24 +759,20 @@ class Plex:
         self._section_ids: list[str] | None = None
 
     async def _call(self, method: str, endpoint: str, params: dict | None = None) -> dict:
-        try:
-            response = await self.http.request(
-                method, f"{self.url}{endpoint}", params=params or {}, headers=self.headers, timeout=30.0
-            )
-        except Exception as exc:  # noqa: BLE001
-            raise Unavailable(f"Plex {method} {endpoint}: {exc}") from exc
+        """One call. A read answers its JSON; a write answers nothing, because
+        Plex's write bodies are not always JSON and nothing reads them."""
+        response = await _request(
+            self.http, "Plex", method, f"{self.url}{endpoint}", params=params or {}, headers=self.headers
+        )
         if response.status_code == 401:
             raise Unavailable("Plex refused the token (401)")
         if response.status_code == 404:
             raise Missing(f"Plex {method} {endpoint} answered 404")
         if not 200 <= response.status_code < 300:
             raise Unavailable(f"Plex {method} {endpoint} answered {response.status_code}")
-        if not response.content:
+        if method != "GET":
             return {}
-        try:
-            return response.json() or {}
-        except ValueError:
-            return {}
+        return _json(response, f"Plex {endpoint}") or {}
 
     async def machine_id(self) -> str:
         if self._machine_id is None:
