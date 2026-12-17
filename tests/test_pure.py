@@ -635,6 +635,23 @@ with tempfile.TemporaryDirectory() as tmp:
     entry = ctx.state()["tracks"]["moved"]
     check("and is matched again", (entry["status"], entry["item_id"], entry["active_since"]), ("active", "p9", since))
 
+    # Past twice the grace period: downloaded but never matched stays; never downloaded expires.
+    world = World()
+    world.add_library("lost", "Lost", added=NOW - timedelta(days=28))
+    ctx = Ctx(world, folder)
+    seed(ctx, {
+        "lost": {"status": "pending", "first_seen": ago(29), "track_id": "t-lost", "title": "Lost", "artist": "Artist",
+                 "match": {"title": "Lost", "album_title": "Album", "artist_name": "Artist"}},
+        "never": {"status": "pending", "first_seen": ago(29), "title": "Never", "artist": "Artist"},
+    })
+    run(R.Resonance(ctx).on_tick())
+    state = ctx.state()["tracks"]
+    check("unmatched download is left alone",
+          (state["lost"]["status"], state["lost"].get("note")), ("graduated", "never matched in Plex"))
+    check("unmatched download stays in the library", (world.removed, "t-lost" in [r["id"] for r in world.library]),
+          ([], True))
+    check("never downloaded expires", state["never"]["status"], "expired")
+
 # -- report -------------------------------------------------------------------
 
 print()

@@ -259,6 +259,9 @@ DroppedNeedle. A rating can take up to an hour to have an effect.
   recommends it again.
 - **A track that never downloads doesn't hold anything up.** Resonance stops
   waiting for it after twice the grace period (28 days by default).
+- **A track that downloads but is never found in Plex is left in your
+  library.** Nobody could rate it, so it isn't treated as rejected. Resonance
+  stops tracking it after the same 28 days.
 - **A rating that can't be read is never treated as no rating.** While Plex is
   unreachable or the token is wrong, no track's grace period runs out.
 - **Feedback is retried.** If ListenBrainz can't be reached, the love or hate
@@ -318,7 +321,7 @@ requested  →  imported … -> track <id>  →  on trial (plex item …)  →  
 |---|---|---|
 | Nothing was requested this week. | The new week is picked up on the first hourly run after ListenBrainz publishes it, usually Monday. | Check that **ListenBrainz playlists** names playlists that exist on your ListenBrainz account, and that **Dry run** is off. |
 | A track stays "downloading". | DroppedNeedle hasn't finished it, or couldn't find it. | Look for the track in DroppedNeedle's requests. Resonance gives up on it after twice the grace period. |
-| A track downloaded but never appears in the playlist. | Plex hasn't scanned the new file yet. | Wait for the next Plex scan, or start one. |
+| A track downloaded but never appears in the playlist. | Plex hasn't scanned the new file yet. | Wait for the next Plex scan, or start one. If Plex still hasn't found it after twice the grace period, Resonance stops tracking it and leaves it in your library. |
 | | The track is in a library that **Plex music sections** leaves out. | Add that section's id, or leave the setting blank to search every music library. |
 | | Two Plex tracks match it equally well (the log names both). Resonance won't guess, because the wrong track would mean reading someone else's rating. | Remove the duplicate in Plex. |
 | Plex warnings in the log, or nothing ever reaches the playlist. | Resonance can't reach Plex from inside the DroppedNeedle container. | Use the server's LAN IP in **Plex URL**, not `localhost`, and check the token. |
