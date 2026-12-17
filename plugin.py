@@ -329,6 +329,10 @@ class Unavailable(RuntimeError):
     """A remote API refused, moved or failed. Degrade, don't crash."""
 
 
+class Rejected(Unavailable):
+    """A remote API refused this one thing, and asking again will not help."""
+
+
 class Missing(Unavailable):
     """The remote API has nothing at that address (404)."""
 
@@ -407,7 +411,10 @@ class DroppedNeedle:
         if response.status_code == 409:
             return "owned"
         if response.status_code not in (200, 202):
-            raise Unavailable(f"request answered {self._error(response)}")
+            # A 4xx is about this recording, except the ones about the key or
+            # the moment; those, like a 5xx, may pass on their own.
+            refused = 400 <= response.status_code < 500 and response.status_code not in (401, 403, 408, 429)
+            raise (Rejected if refused else Unavailable)(f"request answered {self._error(response)}")
         return str((response.json() or {}).get("status") or "queued")
 
     async def remove_track(self, track_id: str, revision: Any) -> str:
@@ -1367,6 +1374,13 @@ class Resonance:
 
         A recording already in state is never requested again, whatever its
         status: a track rejected last month must not come back.
+
+        A playlist is consumed only when every pick was dealt with. One that
+        could not be checked or requested because DroppedNeedle was unreachable
+        leaves the playlist open, and the next tick picks up where this one
+        stopped. The cap counts what each week's playlists already brought in,
+        so a retry, or a playlist that appears on a later tick, never adds a
+        second allowance.
         """
         username = await lb.username(state)
         newest = newest_per_patch(await lb.created_for(username), cfg.watched_patches)
@@ -1388,9 +1402,15 @@ class Resonance:
         if str(me.get("role") or "") not in ("admin", "trusted"):
             self.log.warning("the API key's user has role %r; every request will wait for approval", me.get("role"))
 
-        acquired = 0
+        # A patch that stopped being generated keeps its last playlist as the
+        # newest; what that one brought in weeks ago is not this week's.
+        this_week = {
+            entry["playlist_id"] for entry in newest.values() if (now - entry["_date"]).days < STALE_AFTER_DAYS
+        }
+        acquired = sum(1 for entry in tracks.values() if entry.get("playlist") in this_week)
         for patch in fresh:
             playlist_id = newest[patch]["playlist_id"]
+            interrupted = False
             self.log.info("new %s playlist %s from %s", patch, playlist_id, newest[patch]["_date"].date())
             for track in await lb.playlist(playlist_id):
                 if acquired >= cfg.max_tracks_per_run:
@@ -1405,6 +1425,7 @@ class Resonance:
                         continue
                 except Unavailable as exc:
                     self.log.debug("ownership check failed for %s: %s", label, exc)
+                    interrupted = True
                     continue
                 if cfg.dry_run:
                     self.log.info("would request %s [%s]", label, patch)
@@ -1412,8 +1433,12 @@ class Resonance:
                     continue
                 try:
                     status = await dn.request_track(track)
-                except Unavailable as exc:
+                except Rejected as exc:
                     self.log.warning("could not request %s: %s", label, exc)
+                    continue
+                except Unavailable as exc:
+                    self.log.warning("could not request %s (will retry): %s", label, exc)
+                    interrupted = True
                     continue
                 if status == "owned":
                     continue
@@ -1428,9 +1453,12 @@ class Resonance:
                     "artist": track["artist"],
                     "album": track["album"],
                     "patch": patch,
+                    "playlist": playlist_id,
                 }
                 acquired += 1
-            if not cfg.dry_run:
+            if interrupted:
+                self.log.info("%s playlist %s stays open until every pick is dealt with", patch, playlist_id)
+            elif not cfg.dry_run:
                 consumed[patch] = playlist_id
 
         if not cfg.dry_run:

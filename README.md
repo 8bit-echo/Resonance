@@ -217,7 +217,13 @@ With the defaults, ratings in between the bands do the expected thing:
 
 The weekly limit is filled in order. With the defaults, a full Weekly
 Exploration (50 tracks) uses all 30 places and nothing comes from Weekly Jams
-that week. Raise the limit, or put `weekly-jams` first, to change that.
+that week. Raise the limit, or put `weekly-jams` first, to change that. The
+limit is shared by the week's playlists even when they are published at
+different times.
+
+If DroppedNeedle can't be reached partway through a playlist, that playlist is
+left open and the next hourly run requests the rest of it. A track that
+DroppedNeedle turns down outright is skipped.
 
 ### Safety
 
