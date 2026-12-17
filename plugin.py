@@ -94,6 +94,9 @@ STATE_KEY = "state"
 LEGACY_STATE_FILE = "state"
 
 TRUTHY = {"1", "true", "yes", "on", "y"}
+# What turns the graduated playlist off. A blank value means the default, the
+# same as for every other setting, so turning it off takes a word.
+DISABLED = {"off", "none"}
 
 # How long to wait after an import before looking again.
 #
@@ -283,7 +286,8 @@ class Config:
         self.unrated_grace_days = _as_int(settings, "unrated_grace_days", minimum=1, maximum=365)
         self.max_tracks_per_run = _as_int(settings, "max_tracks_per_run", minimum=1, maximum=100)
         self.playlist_name = _raw(settings, "playlist_name")
-        self.graduated_playlist_name = _raw(settings, "graduated_playlist_name")
+        graduated_playlist = _raw(settings, "graduated_playlist_name")
+        self.graduated_playlist_name = "" if graduated_playlist.casefold() in DISABLED else graduated_playlist
         self.watched_patches = tuple(_as_list(settings, "watched_patches"))
         self.dry_run = _as_bool(settings, "dry_run")
 
