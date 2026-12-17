@@ -86,7 +86,7 @@ Then just listen to the **Resonance** playlist in Plexamp and rate what you hear
 
 | You need | Why | Where to get it |
 |---|---|---|
-| **DroppedNeedle v3** (tested with v3.4.0) | Resonance is a DroppedNeedle plugin (plugin API version 2). | |
+| **DroppedNeedle v3.4.0** | Resonance is a DroppedNeedle plugin (plugin API version 2), built and tested against v3.4.0. | [DroppedNeedle releases](https://github.com/DroppedNeedle/DroppedNeedle/releases) |
 | **A DroppedNeedle API key**, scope `full_access` | To request tracks and send them to the recycle bin. It acts as the user who created it, whose role should be admin or trusted: any other role's requests wait for approval. | DroppedNeedle → Settings → API keys |
 | **Plex Media Server** with your music library | Holds the playlists and your ratings. | |
 | **Your Plex token** | Must belong to the account you rate with in Plexamp. | [Finding your Plex token](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/) |
