@@ -1175,8 +1175,22 @@ class Resonance:
             active_since = _parse_iso(entry.get("active_since"))
             if active_since is None or not entry.get("item_id"):
                 first_seen = _parse_iso(entry.get("first_seen")) or now
-                if now - first_seen > abandon_after:
-                    self.log.warning("giving up on %s: never appeared in Plex after %d days", label, abandon_after.days)
+                if now - first_seen > abandon_after and entry.get("track_id"):
+                    # Downloaded but never matched: nobody could rate it, so it
+                    # is not rejected. Leave the file where it is, like a copy
+                    # that was already owned.
+                    self.log.warning(
+                        "giving up on %s: in the library but never matched in Plex after %d days; leaving it there",
+                        label, abandon_after.days,
+                    )
+                    if not cfg.dry_run:
+                        entry["status"] = "graduated"
+                        entry["decided_at"] = _iso(now)
+                        entry["note"] = "never matched in Plex"
+                        entry.pop("track_id", None)
+                    graduated += 1
+                elif now - first_seen > abandon_after:
+                    self.log.warning("giving up on %s: never downloaded after %d days", label, abandon_after.days)
                     expired += await self._expire(cfg, dn, lb, entry, mbid, None)
                 else:
                     kept += 1
