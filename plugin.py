@@ -90,6 +90,8 @@ STALE_AFTER_DAYS = 8
 
 # The key the whole pool lives under in the host's plugin state (1 MiB a value).
 STATE_KEY = "state"
+# Where an unreadable state value is kept before it is replaced.
+STATE_BACKUP_KEY = "state_unreadable"
 # Where v2 Resonance kept it: a file in the plugin folder. Read once, to migrate.
 LEGACY_STATE_FILE = "state"
 
@@ -1056,15 +1058,24 @@ class Resonance:
 
     # -- state --------------------------------------------------------------
 
-    async def _load_state(self, user_id: str) -> dict:
+    async def _load_state(self, user_id: str, *, dry_run: bool = False) -> dict:
         raw = await self.ctx.state_get(STATE_KEY)
         if raw:
             try:
                 parsed = json.loads(raw)
             except json.JSONDecodeError:
-                self.log.warning("state is unreadable; starting from empty (nothing will be removed)")
-                return {}
-            return parsed if isinstance(parsed, dict) else {}
+                parsed = None
+            if isinstance(parsed, dict):
+                return parsed
+            # Starting from empty forgets every judged track, so keep the
+            # unreadable value where it can be recovered before it is replaced.
+            self.log.warning(
+                "state is unreadable; starting from empty (nothing will be removed)%s",
+                "" if dry_run else f", the old value is kept under {STATE_BACKUP_KEY!r}",
+            )
+            if not dry_run:
+                await self.ctx.state_set(STATE_BACKUP_KEY, raw)
+            return {}
         legacy_path = Path(self.ctx.plugin_dir) / LEGACY_STATE_FILE
         try:
             legacy = json.loads(legacy_path.read_text(encoding="utf-8"))
@@ -1137,30 +1148,37 @@ class Resonance:
 
         dn = DroppedNeedle(self.ctx.http, cfg)
         me = await dn.me()
-        state = await self._load_state(str(me.get("id") or ""))
+        user_id = str(me.get("id") or "")
+        state = await self._load_state(user_id, dry_run=cfg.dry_run)
         before = json.dumps(state, sort_keys=True)
         tracks: dict = state.setdefault("tracks", {})
         client_id = state.setdefault(
-            "client_id", f"resonance-{hashlib.sha256(str(me.get('id')).encode()).hexdigest()[:12]}"
+            "client_id", f"resonance-{hashlib.sha256(user_id.encode()).hexdigest()[:12]}"
         )
         plex = Plex(self.ctx.http, cfg, client_id)
         lb = ListenBrainz(self.ctx.http, cfg)
 
-        await self._retry_feedback(cfg, lb, tracks)
-        graduated, expired, kept = await self._curate(cfg, dn, plex, lb, tracks)
-        acquired = 0
-        if not settling:
-            try:
-                acquired = await self._acquire(cfg, dn, lb, me, state, tracks)
-            except Unavailable as exc:
-                # The week waits for the next tick; ratings and the playlist do not.
-                self.log.warning("could not check for a new week: %s", exc)
-        active = await self._publish(cfg, plex, tracks, state, settling=settling)
-
-        if not cfg.dry_run:
-            prune(tracks)
-            if json.dumps(state, sort_keys=True) != before:
-                await self._save_state(state)
+        # Every change to state follows an action that happened, so whatever a
+        # pass managed is saved even if a later phase fails: otherwise the next
+        # pass would remove, request or send it all again.
+        try:
+            await self._retry_feedback(cfg, lb, tracks)
+            graduated, expired, kept = await self._curate(cfg, dn, plex, lb, tracks)
+            acquired = 0
+            if not settling:
+                try:
+                    acquired = await self._acquire(cfg, dn, lb, me, state, tracks)
+                except Unavailable as exc:
+                    # The week waits for the next tick; ratings and the playlist do not.
+                    self.log.warning("could not check for a new week: %s", exc)
+                except Exception:  # noqa: BLE001 - a bad week must not stop ratings and the playlist
+                    self.log.exception("could not check for a new week")
+            active = await self._publish(cfg, plex, tracks, state, settling=settling)
+        finally:
+            if not cfg.dry_run:
+                prune(tracks)
+                if json.dumps(state, sort_keys=True) != before:
+                    await self._save_state(state)
         summary = "%d on trial, +%d %s, %d graduated, %d expired, %d waiting" % (
             active, acquired, "would be requested" if cfg.dry_run else "new", graduated, expired, kept,
         )

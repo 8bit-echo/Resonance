@@ -644,6 +644,28 @@ with tempfile.TemporaryDirectory() as tmp:
     entry = ctx.state()["tracks"]["moved"]
     check("and is matched again", (entry["status"], entry["item_id"], entry["active_since"]), ("active", "p9", since))
 
+    # What a pass did is saved even when a later phase fails.
+    world = World()
+    world.add_library("drop", "Drop")
+    world.add_plex("p6", "Drop", rating=2.0)
+    ctx = Ctx(world, folder)
+    seed(ctx, {"drop": {"status": "active", "first_seen": ago(3), "active_since": ago(2),
+                        "track_id": "t-drop", "item_id": "p6", "title": "Drop", "artist": "Artist"}})
+    plugin = R.Resonance(ctx)
+
+    async def broken_publish(*_args, **_kwargs):
+        raise RuntimeError("boom")
+
+    plugin._publish = broken_publish
+    run(plugin.on_tick())
+    check("a failed pass still records the removal", ctx.state()["tracks"]["drop"]["status"], "expired")
+
+    # Unreadable state is kept aside before it is replaced.
+    ctx = Ctx(World(), folder)
+    ctx.store["state"] = "{not json"
+    run(R.Resonance(ctx).on_tick())
+    check("unreadable state is kept", ctx.store.get("state_unreadable"), "{not json")
+
     # Past twice the grace period: downloaded but never matched stays; never downloaded expires.
     world = World()
     world.add_library("lost", "Lost", added=NOW - timedelta(days=28))
