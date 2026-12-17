@@ -143,17 +143,6 @@ trial, and its log are kept, so reinstalling picks up where it left off. Tracks
 already downloaded stay in your library; nothing more is recycled while the
 plugin is gone.
 
-### Upgrading from Resonance 2.x
-
-Resonance 2.x kept its memory in a `state` file inside the plugin folder, and
-installing replaces that folder. Before installing:
-
-1. Copy `plugins/resonance/state` somewhere safe.
-2. Install Resonance as above, but don't enable it yet.
-3. Copy `state` back into `plugins/resonance/`, then enable the plugin.
-
-It is imported on the first run.
-
 ## Configuration
 
 Settings live in DroppedNeedle under **Settings → Plugins → Resonance**. Every

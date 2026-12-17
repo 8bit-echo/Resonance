@@ -2,9 +2,8 @@ __pycache__/
 *.pyc
 .venv/
 
-# Runtime files that can land in the plugin directory. `state` is a v2 state
-# file (migrated on first run). The log lives in the data folder, but falls
-# back to `logs/` here; `tmp/` is where versions before 3.0.1 wrote it.
-state
+# Runtime files that can land in the plugin directory. The log lives in the
+# data folder, but falls back to `logs/` here; `tmp/` is where versions before
+# 3.0.1 wrote it.
 logs/
 tmp/
