@@ -259,6 +259,8 @@ DroppedNeedle. A rating can take up to an hour to have an effect.
   recommends it again.
 - **A track that never downloads doesn't hold anything up.** Resonance stops
   waiting for it after twice the grace period (28 days by default).
+- **A rating that can't be read is never treated as no rating.** While Plex is
+  unreachable or the token is wrong, no track's grace period runs out.
 - **Feedback is retried.** If ListenBrainz can't be reached, the love or hate
   is sent on a later run. The track is kept or recycled either way.
 

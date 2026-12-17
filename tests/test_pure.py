@@ -294,6 +294,7 @@ class World:
         self.next_id = 100
         self.lb_throttle = 0       # answer this many ListenBrainz calls with 429
         self.lb_down = False
+        self.plex_down = False
 
     def add_library(self, mbid, title, *, added=None, album="Album", index=1, duration=200.0):
         row = {
@@ -352,6 +353,8 @@ class World:
         return Response(404)
 
     def _plex(self, method, path, query):
+        if self.plex_down:
+            return Response(500)
         if path == "/":
             return Response(200, {"MediaContainer": {"machineIdentifier": "mach"}})
         if path == "/library/sections":
@@ -362,7 +365,7 @@ class World:
             return Response(200, {"MediaContainer": {"Metadata": hits}})
         if path.startswith("/library/metadata/"):
             item = self.plex.get(path.rsplit("/", 1)[-1])
-            return Response(200, {"MediaContainer": {"Metadata": [item] if item else []}})
+            return Response(200, {"MediaContainer": {"Metadata": [item]}}) if item else Response(404)
         if path == "/playlists" and method == "GET":
             return Response(200, {"MediaContainer": {"Metadata": [
                 {"ratingKey": pid, "title": p["title"]} for pid, p in self.playlists.items()
@@ -581,6 +584,56 @@ with tempfile.TemporaryDirectory() as tmp:
     plugin.last = {"at": R._iso(R._now()), "ok": False, "summary": "failed: boom"}
     check("health after a failure", plugin.health_check()["status"], "error")
     check("log file written to the data folder", (folder / "data" / "logs" / "resonance.log").exists(), True)
+
+# -- the lifecycle when something is missing -----------------------------------
+
+section("run: outages and give-ups")
+
+
+def seed(ctx, tracks, consumed=None):
+    ctx.store["state"] = json.dumps({"tracks": tracks, "consumed": consumed or {}})
+
+
+def ago(days):
+    return (NOW - timedelta(days=days)).isoformat()
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    folder = Path(tmp)
+
+    # Plex unreachable past the grace period: the track waits, it isn't expired.
+    world = World()
+    world.add_library("late", "Late")
+    world.add_plex("p1", "Late", rating=8.0)
+    ctx = Ctx(world, folder)
+    seed(ctx, {"late": {"status": "active", "first_seen": ago(20), "active_since": ago(15),
+                        "track_id": "t-late", "item_id": "p1", "title": "Late", "artist": "Artist"}})
+    plugin = R.Resonance(ctx)
+    world.plex_down = True
+    run(plugin.on_tick())
+    check("unreadable rating keeps the track", ctx.state()["tracks"]["late"]["status"], "active")
+    check("unreadable rating removes nothing", world.removed, [])
+    world.plex_down = False
+    run(plugin.on_tick())
+    check("the rating counts once readable", ctx.state()["tracks"]["late"]["status"], "graduated")
+
+    # An item Plex no longer has is matched again under its new key, keeping its clock.
+    world = World()
+    world.add_library("moved", "Moved")
+    world.add_plex("p9", "Moved")
+    ctx = Ctx(world, folder)
+    since = ago(5)
+    seed(ctx, {"moved": {"status": "active", "first_seen": ago(8), "active_since": since,
+                         "track_id": "t-moved", "item_id": "p1", "title": "Moved", "artist": "Artist",
+                         "match": {"title": "Moved", "album_title": "Album", "artist_name": "Artist",
+                                   "track_number": 1, "disc_number": 1, "duration_seconds": 200.0}}})
+    plugin = R.Resonance(ctx)
+    run(plugin.on_tick())
+    entry = ctx.state()["tracks"]["moved"]
+    check("a gone item is not judged", (entry["status"], world.removed), ("active", []))
+    run(plugin.on_tick())
+    entry = ctx.state()["tracks"]["moved"]
+    check("and is matched again", (entry["status"], entry["item_id"], entry["active_since"]), ("active", "p9", since))
 
 # -- report -------------------------------------------------------------------
 
