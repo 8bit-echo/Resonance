@@ -13,6 +13,8 @@
   "use strict";
 
   var REFRESH_MS = 10000;
+  // A trial with this many days or fewer left shows its meter as running low.
+  var LOW_DAYS = 3;
 
   var CSS = [
     ":root{color-scheme:dark;",
@@ -27,8 +29,7 @@
     "#panel-root{height:100%;min-height:0}",
     ".wrap{height:100%;display:flex;flex-direction:column;gap:8px;padding:10px 12px;box-sizing:border-box}",
     ".top{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-width:0}",
-    ".when{flex:1 1 120px}",
-    ".when{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}",
+    ".when{flex:1 1 120px;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}",
     ".counts{margin-left:auto;display:flex;gap:14px;flex:none}",
     ".count{display:flex;align-items:baseline;gap:5px;font-size:11px;color:var(--muted);white-space:nowrap}",
     ".count b{font:600 14px/1 var(--mono);color:var(--content)}",
@@ -184,7 +185,7 @@
 
   function notes(s) {
     var lines = [];
-    if (s.dry_run) lines.push("Dry run is on: nothing is requested, rated or deleted.");
+    if (s.dry_run) lines.push("Dry run is on: nothing is requested, removed, sent to ListenBrainz or written to Plex.");
     if (s.missing_settings && s.missing_settings.length) lines.push("Missing settings: " + s.missing_settings.join(", "));
     return lines.map(function (line) { return el("div", "note", [line]); });
   }
@@ -195,12 +196,20 @@
         onclick: function () { tab = id; render(true); },
       });
     }
-    var sub = tab === "trial" ? (s.grace_days ? s.grace_days + "-day trial, rate 3★+ to keep" : "") : "newest first";
+    var sub = tab === "trial" ? trialRule(s) : "newest first";
     return el("div", "bar", [
       button("activity", "Activity"),
       button("trial", "On trial", (s.trial || []).length),
       el("span", "sub", [sub]),
     ]);
+  }
+
+  // "14-day trial, rate 3★+ to keep", from the settings: Plex rates 0-10, two to a star.
+  function trialRule(s) {
+    if (!s.grace_days || !s.keep_rating) return "";
+    var whole = Math.floor(s.keep_rating / 2);
+    var stars = (whole || "") + (s.keep_rating % 2 ? "½" : "");
+    return s.grace_days + "-day trial, rate " + stars + "★+ to keep";
   }
 
   function activity(s) {
@@ -217,7 +226,7 @@
   function trial(s) {
     var items = s.trial || [];
     if (!items.length) return [el("div", "empty", ["Nothing on trial. New picks arrive after ListenBrainz's Monday playlists."])];
-    var grace = s.grace_days || 14;
+    var grace = s.grace_days;
     return items.map(function (item) {
       var right;
       if (item.status === "pending") {
@@ -225,9 +234,9 @@
       } else if (item.days_left == null) {
         right = el("span", "", [""]);
       } else {
-        var share = Math.max(0, Math.min(1, item.days_left / grace));
+        var share = grace ? Math.max(0, Math.min(1, item.days_left / grace)) : 0;
         right = el("span", "left", [
-          el("span", "meter" + (item.days_left <= 3 ? " low" : ""), [el("i", "", [], { style: "width:" + Math.round(share * 100) + "%" })]),
+          el("span", "meter" + (item.days_left <= LOW_DAYS ? " low" : ""), [el("i", "", [], { style: "width:" + Math.round(share * 100) + "%" })]),
           item.days_left <= 0 ? "due" : Math.ceil(item.days_left) + "d",
         ]);
       }

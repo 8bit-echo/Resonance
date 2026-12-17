@@ -588,6 +588,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check("status: activity carries the summary", any("on trial," in line["text"] for line in body["activity"]), True)
     check("status: last pass", (body["last"].get("ok"), "on trial" in body["last"].get("summary", "")), (True, True))
     check("status: not running", body["running"], "")
+    check("status: keep threshold for the panel", body["keep_rating"], 6)
     health = plugin.health_check()
     check("health message", (health["status"], health["message"].startswith("Last run ")), ("ok", True))
 

@@ -1144,6 +1144,7 @@ class Resonance:
             "missing_settings": cfg.missing(),
             "dry_run": cfg.dry_run,
             "grace_days": cfg.unrated_grace_days,
+            "keep_rating": cfg.graduate_rating_min,
             "log": str(self.log_file or ""),
             "running": self.running,
             "last": self.last,
