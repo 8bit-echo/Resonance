@@ -87,7 +87,7 @@ Then just listen to the **Resonance** playlist in Plexamp and rate what you hear
 | You need | Why | Where to get it |
 |---|---|---|
 | **DroppedNeedle v3** (tested with v3.4.0) | Resonance is a DroppedNeedle plugin (plugin API version 2). | |
-| **A DroppedNeedle API key**, scope `full_access` | To request tracks and send them to the recycle bin. It acts as the admin who created it, who needs curator rights. | DroppedNeedle → Settings → API keys |
+| **A DroppedNeedle API key**, scope `full_access` | To request tracks and send them to the recycle bin. It acts as the user who created it, whose role should be admin or trusted: any other role's requests wait for approval. | DroppedNeedle → Settings → API keys |
 | **Plex Media Server** with your music library | Holds the playlists and your ratings. | |
 | **Your Plex token** | Must belong to the account you rate with in Plexamp. | [Finding your Plex token](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/) |
 | **A ListenBrainz account and token** | Supplies the weekly recommendations and receives love/hate feedback. | [listenbrainz.org/settings](https://listenbrainz.org/settings/) |
@@ -115,7 +115,8 @@ No clone or download needed: DroppedNeedle installs plugins straight from GitHub
 
 The plain repository URL installs the latest release. To pin a particular one,
 paste its release URL instead, e.g.
-`https://github.com/8bit-echo/resonance/releases/tag/v3.0.1`.
+`https://github.com/8bit-echo/resonance/releases/tag/v<version>`, from the
+[releases page](https://github.com/8bit-echo/resonance/releases).
 
 ### Keep plugins across container rebuilds
 
@@ -156,8 +157,13 @@ It is imported on the first run.
 ## Configuration
 
 Settings live in DroppedNeedle under **Settings → Plugins → Resonance**. Every
-field is a text box. A value that doesn't make sense is logged as a warning and
-the default is used instead. Fields marked 🔒 are stored encrypted.
+field is a text box. A value that isn't a number where one is expected falls
+back to the default, and one outside its range is pulled to the nearest
+allowed value; both are logged as a warning. The ranges are 1-365 days for the
+grace period, 1-100 for the weekly limit, 1-10 to keep, 1-11 to love (11
+never sends a love) and 0-10 to hate (0 never sends a hate). Love is never
+below the keep rating and hate is always below it, so a kept track is never
+hated and a recycled one never loved. Fields marked 🔒 are stored encrypted.
 
 Saving the settings restarts the plugin, which starts a run.
 
@@ -251,8 +257,9 @@ period starts when it appears in Plex, not when it was requested.
   your library like any other music.
 - **Recycled** tracks leave the playlist and go to DroppedNeedle's recycle bin.
 
-Ratings are only read hourly because Plexamp tells Plex about a rating, not
-DroppedNeedle. A rating can take up to an hour to have an effect.
+Ratings are read on every run, which is hourly unless something starts one
+sooner, because Plexamp tells Plex about a rating, not DroppedNeedle. A rating
+can take up to an hour to have an effect.
 
 ### What Resonance will and won't do
 
@@ -281,7 +288,8 @@ Open **Settings → Plugins** in DroppedNeedle (as an admin, with the plugin
 enabled). The plugin's card shows one line on what it is doing or how its last
 run went. The **Resonance** panel underneath shows:
 
-- counts of tracks on trial, downloading, kept and removed;
+- counts of tracks on trial, downloading, kept and removed (kept includes
+  tracks left alone because you already had them or Plex never found them);
 - **Activity**: the latest 60 log lines, newest first;
 - **On trial**: each track with its days left, or "downloading".
 

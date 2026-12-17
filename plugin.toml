@@ -14,7 +14,9 @@ homepage = "https://github.com/8bit-echo/resonance"
 # weekly cadence comes from ListenBrainz itself: each weekly playlist is
 # consumed once, the first tick after it appears (Monday).
 interval_minutes = 60
-# Ticks on load, which makes disable -> enable a "run now" gesture.
+# Ticks on load. v3.4.0 doesn't after a settings save or a re-enable, so the
+# plugin also starts its own run shortly after loading (STARTUP_DELAY_SECONDS);
+# a tick arriving as well is skipped by the lock.
 run_on_load = true
 
 [plugin_ui]

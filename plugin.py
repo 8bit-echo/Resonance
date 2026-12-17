@@ -976,7 +976,8 @@ class Resonance:
                 self.last = {"at": line["at"], "ok": True, "summary": summary, "dry_run": "would be" in summary}
                 break
         self.log.info("resonance loaded%s", f"; logging to {self.log_file}" if self.log_file else "")
-        # Non-blocking: a pass that would start while one is running is dropped.
+        # Non-blocking: a pass that would start while one is running is skipped.
+        # A settle pass re-arms and tries again; a tick or run-now does not.
         self._lock = asyncio.Lock()
         # Raised by import_finished, lowered only by the settle loop.
         self._landed = False
