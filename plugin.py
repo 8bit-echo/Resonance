@@ -248,7 +248,7 @@ def _as_int(settings: Any, key: str, *, minimum: int, maximum: int) -> int:
     text = _raw(settings, key)
     try:
         value = int(float(text))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # OverflowError: "inf", "1e999"
         log.warning("setting %s=%r is not a number; using %s", key, text, DEFAULTS[key])
         value = int(float(DEFAULTS[key]))
     if not minimum <= value <= maximum:
@@ -285,6 +285,16 @@ class Config:
         self.hate_rating_max = _as_int(settings, "hate_rating_max", minimum=0, maximum=10)
         self.unrated_grace_days = _as_int(settings, "unrated_grace_days", minimum=1, maximum=365)
         self.max_tracks_per_run = _as_int(settings, "max_tracks_per_run", minimum=1, maximum=100)
+        # The feedback bands must sit inside the verdicts: a love for a recycled
+        # track or a hate for a kept one would tell ListenBrainz the opposite.
+        if self.love_rating_min < self.graduate_rating_min:
+            log.warning("love_rating_min=%s is below graduate_rating_min; using %s",
+                        self.love_rating_min, self.graduate_rating_min)
+            self.love_rating_min = self.graduate_rating_min
+        if self.hate_rating_max >= self.graduate_rating_min:
+            log.warning("hate_rating_max=%s is not below graduate_rating_min; using %s",
+                        self.hate_rating_max, self.graduate_rating_min - 1)
+            self.hate_rating_max = self.graduate_rating_min - 1
         self.playlist_name = _raw(settings, "playlist_name")
         graduated_playlist = _raw(settings, "graduated_playlist_name")
         self.graduated_playlist_name = "" if graduated_playlist.casefold() in DISABLED else graduated_playlist
