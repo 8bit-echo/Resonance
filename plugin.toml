@@ -1,7 +1,7 @@
 [plugin]
 name = "resonance"
 display_name = "Resonance"
-version = "3.0.1"
+version = "3.1.0"
 api_version = 2
 entrypoint = "plugin:Resonance"
 capabilities = ["scheduler", "subscriber", "publisher"]
