@@ -11,7 +11,7 @@ what `TELEMETRY_URL` in `plugin.py` points at.
 | File | |
 |---|---|
 | `src/index.js` | The Worker. |
-| `cloudflare.config.ts` | Its name, domain, compatibility date and bindings: the D1 database `DB`, the secret `STATS_TOKEN` and three rate limiters. |
+| `cloudflare.config.ts` | Its name, domain, compatibility date and bindings: the D1 database `DB`, the secret `STATS_TOKEN`, two rate limiters, and the `CheckinBudget` Durable Object. |
 | `migrations/` | The database schema, one numbered SQL file per change. |
 | `vite.config.ts` | Builds with Vite and the Cloudflare plugin, which `cf` delegates to. |
 
@@ -88,20 +88,31 @@ curl -s -H "Authorization: Bearer $STATS_TOKEN" \
 
 ## Rate limits
 
-The endpoints are public, so the Worker limits them aggressively, keyed by the
-caller's IP address, which is never stored:
+The endpoints are public, so the Worker limits them aggressively. The per-IP
+limits use the caller's IP address as the key; it is never stored.
 
-| Limiter | Limit | Why |
+| Limit | What | How |
 |---|---|---|
-| `PING_PER_IP` | 1 check-in per IP per minute | A real install checks in once a week. One that is refused retries on its next hourly run. |
-| `PING_GLOBAL` | 20 check-ins a minute, from everyone, across all Cloudflare locations | Caps database writes at about 58,000 rows a day, under D1's free 100,000, however many addresses a flood comes from. |
-| `STATS_PER_IP` | 5 stats reads per IP per minute | Nobody needs more. |
+| 1 check-in per IP per minute | `PING_PER_IP` | Cloudflare rate-limit binding, before the body is read |
+| 5 stats reads per IP per minute | `STATS_PER_IP` | Cloudflare rate-limit binding |
+| 20 check-ins a minute, and 5,000 a day (UTC), from everyone | `CheckinBudget` | A Durable Object, asked just before the database write |
 
-A limited request gets `429` with `Retry-After: 60`. The per-IP limits are
-counted separately in each Cloudflare location, so they are approximate. Every
-request still runs the Worker, so a flood can use up the Workers free plan's
-100,000 requests a day; a rate-limiting rule on the `8bit-echo.dev` zone would
-stop one before it reaches the Worker.
+A refused request gets `429` with `Retry-After: 60`. A real install checks in
+once a week and retries a refused check-in on its next hourly run, so none of
+these turn away real use.
+
+- **The per-IP limits are approximate.** Cloudflare counts them separately in
+  each location and updates the counts in the background, so a burst gets well
+  past them (in a test, 36 of 40 quick stats reads got through a limit of 5).
+  They are a cheap first filter.
+- **The budget is exact.** It is one Durable Object, so there is a single count
+  for the whole world. A check-in writes about 4 rows counting indexes, so 5,000
+  a day is at most about 20,000 rows, well under D1's free 100,000. If the
+  budget can't be reached, the check-in is refused. The limits are
+  `BUDGET_PER_MINUTE` and `BUDGET_PER_DAY` in `src/index.js`.
+- **Every request still runs the Worker**, so a flood can use up the Workers
+  free plan's 100,000 requests a day. A rate-limiting rule on the
+  `8bit-echo.dev` zone would stop one before it reaches the Worker.
 
 ## Starting over on another account
 

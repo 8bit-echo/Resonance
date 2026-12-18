@@ -6,23 +6,33 @@
 //   POST /v1/ping   record a check-in; 204, 400 for anything malformed, 429 when limited
 //   GET  /v1/stats  counts, for whoever holds STATS_TOKEN (a Worker secret)
 //
-// Rate limits (cloudflare.config.ts) are aggressive because a real install
-// checks in once a week and retries a refused check-in an hour later:
-//   PING_PER_IP   1 check-in per IP per minute, before anything else is read
-//   PING_GLOBAL   20 check-ins a minute from everyone, before the database
-//                 write: about 58,000 rows a day at most, under D1's free 100,000
-//   STATS_PER_IP  5 stats reads per IP per minute
+// Limits are aggressive because a real install checks in once a week and
+// retries a refused check-in an hour later:
+//   PING_PER_IP    1 check-in per IP per minute, before anything else is read
+//   STATS_PER_IP   5 stats reads per IP per minute
+//   CheckinBudget  BUDGET_PER_MINUTE and BUDGET_PER_DAY check-ins from everyone,
+//                  just before the database write
+// The first two are Cloudflare's rate-limit bindings: cheap, but counted per
+// location and updated in the background, so a burst gets well past them. The
+// budget is the strict one: a single Durable Object, so one exact count for the
+// whole world. A check-in writes about 4 rows counting indexes, so 5,000 a day
+// is at most about 20,000 rows, well under D1's free 100,000.
+
+import { DurableObject } from "cloudflare:workers";
+
+const BUDGET_PER_MINUTE = 20;
+const BUDGET_PER_DAY = 5000;
 
 const INSTALL = /^[0-9a-f]{32}$/;
 const VERSION = /^[0-9A-Za-z.+-]{1,32}$/;
 const MAX_BODY = 1024;
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const { pathname } = new URL(request.url);
     if (pathname === "/v1/ping" && request.method === "POST") {
       if (!(await allowed(env.PING_PER_IP, clientIp(request)))) return tooMany();
-      return ping(request, env);
+      return ping(request, env, ctx);
     }
     if (pathname === "/v1/stats" && request.method === "GET") {
       if (!(await allowed(env.STATS_PER_IP, clientIp(request)))) return tooMany();
@@ -32,7 +42,7 @@ export default {
   },
 };
 
-async function ping(request, env) {
+async function ping(request, env, ctx) {
   const text = await request.text();
   if (text.length > MAX_BODY) return new Response("too large", { status: 413 });
   let body;
@@ -47,7 +57,7 @@ async function ping(request, env) {
       || !Number.isInteger(apiVersion) || apiVersion < 0 || apiVersion > 1000) {
     return new Response("bad check-in", { status: 400 });
   }
-  if (!(await allowed(env.PING_GLOBAL, "all"))) return tooMany();
+  if (!(await withinBudget(ctx))) return tooMany();
   const now = new Date().toISOString();
   await env.DB.batch([
     env.DB.prepare(
@@ -97,6 +107,34 @@ async function stats(request, env) {
 async function allowed(limiter, key) {
   const { success } = await limiter.limit({ key });
   return success;
+}
+
+// Fails closed: a budget that cannot be asked is a budget that is spent.
+async function withinBudget(ctx) {
+  const budget = ctx.exports.CheckinBudget;
+  try {
+    return await budget.get(budget.idFromName("global")).take();
+  } catch {
+    return false;
+  }
+}
+
+// The one place every check-in is counted, so its limits are exact.
+export class CheckinBudget extends DurableObject {
+  // Counts one check-in, unless that would pass either limit. A Durable Object
+  // handles one call's storage operations before the next call's, so the read
+  // and the write below cannot interleave with another check-in's.
+  async take() {
+    const now = Date.now();
+    const minute = Math.floor(now / 60_000);
+    const day = new Date(now).toISOString().slice(0, 10);
+    const last = (await this.ctx.storage.get("window")) ?? {};
+    const perMinute = last.minute === minute ? last.perMinute : 0;
+    const perDay = last.day === day ? last.perDay : 0;
+    if (perMinute >= BUDGET_PER_MINUTE || perDay >= BUDGET_PER_DAY) return false;
+    await this.ctx.storage.put("window", { minute, perMinute: perMinute + 1, day, perDay: perDay + 1 });
+    return true;
+  }
 }
 
 // Set by Cloudflare on every request; absent only outside it (tests, local dev).
