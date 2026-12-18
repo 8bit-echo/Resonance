@@ -1,7 +1,7 @@
 name: Release
 
 # Every push to main updates one open release PR: the version in plugin.toml,
-# version.txt and the VERSION line in plugin.py, plus CHANGELOG.md. Merging
+# version.txt and the VERSION line in resonance/constants.py, plus CHANGELOG.md. Merging
 # that PR tags v<version> and publishes the GitHub release, which is what
 # DroppedNeedle installs from the plain repository URL.
 #
