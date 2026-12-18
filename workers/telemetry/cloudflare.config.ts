@@ -1,4 +1,4 @@
-import { bindings, defineConfig } from "cf/config";
+import { bindings, defineConfig, exports } from "cf/config";
 
 // The receiving end of Resonance's weekly check-in (TELEMETRY_URL in plugin.py).
 // Setup and deployment: README.md beside this file.
@@ -19,8 +19,11 @@ export default defineConfig({
 			// Rate limits; src/index.js explains the numbers. Namespaces are any
 			// account-unique integers, and must not be shared with another Worker.
 			PING_PER_IP: bindings.rateLimit({ namespace: "4201", simple: { limit: 1, period: 60 } }),
-			PING_GLOBAL: bindings.rateLimit({ namespace: "4202", simple: { limit: 20, period: 60 }, scope: "global" }),
 			STATS_PER_IP: bindings.rateLimit({ namespace: "4203", simple: { limit: 5, period: 60 } }),
+		},
+		exports: {
+			// The strict check-in budget, counted in one place (src/index.js).
+			CheckinBudget: exports.durableObject({ storage: "sqlite" }),
 		},
 	},
 });
