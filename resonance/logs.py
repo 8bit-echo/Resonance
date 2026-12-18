@@ -102,8 +102,8 @@ class ActivityFeed(logging.Handler):
         self.lines.append({"at": when, "level": record.levelname.lower(), "text": message})
 
     def seed(self, path: Path | None) -> None:
-        """Carry the last lines over from the file log, so a restart (every
-        settings save is one) does not blank the plugin page."""
+        """Carry the last lines over from the file log, so a relaunch (a
+        toggle, an update, a server restart) does not blank the plugin page."""
         if path is None:
             return
         try:

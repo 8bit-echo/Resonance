@@ -155,7 +155,7 @@ never sends a love) and 0-10 to hate (0 never sends a hate). Love is never
 below the keep rating and hate is always below it, so a kept track is never
 hated and a recycled one never loved. Fields marked 🔒 are stored encrypted.
 
-Saving the settings restarts the plugin, which starts a run.
+Saved settings apply from the plugin's next run, without a restart. To run at once, turn the plugin off and on again: it starts a run a few seconds after loading.
 
 ### Connections
 
