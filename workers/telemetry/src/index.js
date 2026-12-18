@@ -10,8 +10,12 @@
 // retries a refused check-in an hour later:
 //   PING_PER_IP    1 check-in per IP per minute, before anything else is read
 //   STATS_PER_IP   5 stats reads per IP per minute
-//   CheckinBudget  BUDGET_PER_MINUTE and BUDGET_PER_DAY check-ins from everyone,
-//                  just before the database write
+//   CheckinBudget  BUDGET_PER_MINUTE and BUDGET_PER_DAY check-ins from installs
+//                  not seen before, just before the database write
+//   KNOWN_WRITE_INTERVAL_MS  an install already in the database skips the
+//                  budget, so a flood of made-up ids can't lock it out, but is
+//                  written at most once in this long; a check-in inside it is
+//                  answered 204 and writes nothing
 // The first two are Cloudflare's rate-limit bindings: cheap, but counted per
 // location and updated in the background, so a burst gets well past them. The
 // budget is the strict one: a single Durable Object, so one exact count for the
@@ -22,6 +26,8 @@ import { DurableObject } from "cloudflare:workers";
 
 const BUDGET_PER_MINUTE = 20;
 const BUDGET_PER_DAY = 5000;
+// Shorter than the plugin's weekly interval, so every real check-in is written.
+const KNOWN_WRITE_INTERVAL_MS = 6 * 86_400_000;
 
 const INSTALL = /^[0-9a-f]{32}$/;
 const VERSION = /^[0-9A-Za-z.+-]{1,32}$/;
@@ -57,7 +63,14 @@ async function ping(request, env, ctx) {
       || !Number.isInteger(apiVersion) || apiVersion < 0 || apiVersion > 1000) {
     return new Response("bad check-in", { status: 400 });
   }
-  if (!(await withinBudget(ctx))) return tooMany();
+  // Install ids are random 128-bit values known only to the install, so a
+  // known one is a real install, and can't be guessed to skip the budget.
+  const known = await env.DB.prepare("SELECT last_seen FROM installs WHERE install = ?1").bind(install).first();
+  if (known) {
+    if (Date.now() - Date.parse(known.last_seen) < KNOWN_WRITE_INTERVAL_MS) return new Response(null, { status: 204 });
+  } else if (!(await withinBudget(ctx))) {
+    return tooMany();
+  }
   const now = new Date().toISOString();
   await env.DB.batch([
     env.DB.prepare(

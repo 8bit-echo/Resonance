@@ -95,7 +95,8 @@ limits use the caller's IP address as the key; it is never stored.
 |---|---|---|
 | 1 check-in per IP per minute | `PING_PER_IP` | Cloudflare rate-limit binding, before the body is read |
 | 5 stats reads per IP per minute | `STATS_PER_IP` | Cloudflare rate-limit binding |
-| 20 check-ins a minute, and 5,000 a day (UTC), from everyone | `CheckinBudget` | A Durable Object, asked just before the database write |
+| 20 check-ins a minute, and 5,000 a day (UTC), from installs not seen before | `CheckinBudget` | A Durable Object, asked just before the database write |
+| 1 database write per known install every 6 days | `KNOWN_WRITE_INTERVAL_MS` | A known install skips the budget; a check-in inside the 6 days gets `204` and writes nothing |
 
 A refused request gets `429` with `Retry-After: 60`. A real install checks in
 once a week and retries a refused check-in on its next hourly run, so none of
@@ -107,9 +108,20 @@ these turn away real use.
   They are a cheap first filter.
 - **The budget is exact.** It is one Durable Object, so there is a single count
   for the whole world. A check-in writes about 4 rows counting indexes, so 5,000
-  a day is at most about 20,000 rows, well under D1's free 100,000. If the
-  budget can't be reached, the check-in is refused. The limits are
-  `BUDGET_PER_MINUTE` and `BUDGET_PER_DAY` in `src/index.js`.
+  new installs a day is at most about 20,000 rows, well under D1's free 100,000.
+  If the budget can't be reached, a new install's check-in is refused. The
+  limits are `BUDGET_PER_MINUTE` and `BUDGET_PER_DAY` in `src/index.js`.
+- **Installs already in the database skip the budget**, so a flood of made-up
+  ids can use up the day's budget but can't stop real installs being counted.
+  Install ids are random 128-bit values known only to each install, so a real
+  one can't be guessed. To stop an id that is known from being used to flood
+  the database, each is written at most once every 6 days, which is still more
+  often than the plugin's weekly check-in. The cost is one database read per
+  check-in, against D1's free 5,000,000 rows read a day.
+- **What a flood can still do:** delay a brand-new install's first check-in
+  until the budget resets at midnight UTC. And because a known install is
+  written at most every 6 days, an upgrade shows in `versions_30d` at its next
+  written check-in, within about a week.
 - **Every request still runs the Worker**, so a flood can use up the Workers
   free plan's 100,000 requests a day. A rate-limiting rule on the
   `8bit-echo.dev` zone would stop one before it reaches the Worker.
