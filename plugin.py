@@ -1572,8 +1572,11 @@ class Resonance:
 
         The install id is random, made the first time and kept in state; it is
         deliberately not `client_id`, which derives from the DroppedNeedle user.
-        Turning the setting off forgets it. A check-in that fails is tried again
-        next tick; only one that was answered is recorded.
+        Turning the setting off forgets it. The id is kept before the first
+        check-in goes out, so one whose answer was lost (it may still have been
+        counted) is retried under the same id, not counted twice. A check-in
+        that fails is tried again next tick; only one that was answered is
+        recorded as sent.
         """
         if not cfg.telemetry:
             state.pop(TELEMETRY_STATE_KEY, None)
@@ -1583,6 +1586,7 @@ class Resonance:
         record = state.get(TELEMETRY_STATE_KEY)
         if not isinstance(record, dict) or not re.fullmatch(r"[0-9a-f]{32}", str(record.get("install") or "")):
             record = {"install": uuid.uuid4().hex}
+            state[TELEMETRY_STATE_KEY] = record
         sent_at = _parse_iso(record.get("sent_at"))
         if sent_at is not None and _now() - sent_at < TELEMETRY_INTERVAL:
             return
