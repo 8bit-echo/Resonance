@@ -7,3 +7,7 @@ __pycache__/
 # 3.0.1 wrote it.
 logs/
 tmp/
+
+# Cloudflare Worker dependencies, build output, generated types and local state
+workers/*/node_modules/
+workers/*/.cloudflare/

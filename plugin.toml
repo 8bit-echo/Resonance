@@ -122,3 +122,8 @@ help = "Comma-separated troi source_patch names. Default: weekly-exploration,wee
 key = "dry_run"
 label = "Dry run"
 help = "true or false. Logs every decision and changes nothing. Default false."
+
+[[settings]]
+key = "telemetry"
+label = "Anonymous usage ping"
+help = "Once a week, sends a random install id and the plugin version, nothing else. false turns it off. Default true."
