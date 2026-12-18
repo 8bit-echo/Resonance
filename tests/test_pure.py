@@ -62,7 +62,7 @@ for table in ("settings", "route"):
 check("plugin_ui keys", set(manifest["plugin_ui"]) - ACCEPTED["plugin_ui"], set())
 check("panel script exists", (ROOT / manifest["plugin_ui"]["entry"]).is_file(), True)
 check("panel reads the search route", any(r["path"] == "search" and r["method"] == "GET" for r in manifest["route"]), True)
-check("api_version", manifest["plugin"]["api_version"], 2)
+check("api_version", (manifest["plugin"]["api_version"], R.PLUGIN_API_VERSION), (2, 2))
 check("settings match DEFAULTS", {s["key"] for s in manifest["settings"]}, set(R.DEFAULTS))
 check("credentials are secret", {s["key"] for s in manifest["settings"] if s.get("secret")},
       {k for k in R.DEFAULTS if k.endswith(("_token", "_api_key"))})
@@ -98,6 +98,10 @@ check("love never below keep", R.Config({"graduate_rating_min": "8", "love_ratin
 check("hate always below keep", R.Config({"graduate_rating_min": "4", "hate_rating_max": "6"}).hate_rating_max, 3)
 check("bool", R.Config({"dry_run": "TRUE"}).dry_run, True)
 check("bool nonsense is false", R.Config({"dry_run": "maybe"}).dry_run, False)
+check("telemetry is on by default", R.Config({}).telemetry, True)
+check("telemetry false turns it off", R.Config({"telemetry": "False"}).telemetry, False)
+check("telemetry off turns it off", R.Config({"telemetry": "off"}).telemetry, False)
+check("telemetry nonsense leaves it on", R.Config({"telemetry": "maybe"}).telemetry, True)
 check("patch list", R.Config({"watched_patches": "a, b ,,c"}).watched_patches, ("a", "b", "c"))
 check("url trailing slash", R.Config({"plex_url": "http://p:32400/"}).plex_url, "http://p:32400")
 check("dn url default", R.Config({}).droppedneedle_url, "http://127.0.0.1:8688")
@@ -313,6 +317,8 @@ class World:
         self.plex_playlists_down = False
         self.garbage = set()       # hosts that answer 200 with a body that isn't JSON
         self.request_answers = {}  # recording mbid -> HTTP status for its request
+        self.pings = []            # (body, User-Agent) of each telemetry check-in
+        self.telemetry_answer = 204  # an int status, or an exception to raise
 
     def add_library(self, mbid, title, *, added=None, album="Album", index=1, duration=200.0):
         row = {
@@ -342,6 +348,11 @@ class World:
             return self._dn(method, parts.path, query, json, headers or {})
         if parts.netloc == "plex":
             return self._plex(method, parts.path, query)
+        if parts.netloc == "telemetry":
+            if isinstance(self.telemetry_answer, Exception):
+                raise self.telemetry_answer
+            self.pings.append((json, (headers or {}).get("User-Agent")))
+            return Response(self.telemetry_answer)
         self.user_agents.add((headers or {}).get("User-Agent", "DroppedNeedle-Plugin/resonance"))
         return self._lb(method, parts.path, json)
 
@@ -458,6 +469,7 @@ def run(coro):
 
 
 R.LISTENBRAINZ_API = "http://lb/1"
+R.TELEMETRY_URL = "http://telemetry/v1/ping"
 R.RATE_LIMIT_WAIT_MAX = 0.0
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -758,6 +770,78 @@ with tempfile.TemporaryDirectory() as tmp:
     world.lb_playlists["jams2"] = ((NOW + timedelta(seconds=1)).isoformat(), "weekly-jams", [lb_track("j2", "Jam Two")])
     run(plugin.on_tick())
     check("a stale playlist's picks don't count", world.requests, ["e1", "j2"])
+
+# -- telemetry ----------------------------------------------------------------
+
+section("telemetry")
+
+
+def telemetry_world():
+    world = World()
+    world.lb_playlists["w"] = (NOW.isoformat(), "weekly-exploration", [])
+    return world
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    folder = Path(tmp)
+
+    world = telemetry_world()
+    run(R.Resonance(Ctx(world, folder, dry_run="true")).on_tick())
+    check("a dry run sends no ping", world.pings, [])
+
+    ctx = Ctx(world, folder)
+    plugin = R.Resonance(ctx)
+    run(plugin.on_tick())
+    check("one ping on the first pass", len(world.pings), 1)
+    body, agent = world.pings[0]
+    install = ctx.state()["telemetry"]["install"]
+    check("the ping carries exactly this", body, {"install": install, "version": R.VERSION, "api_version": 2})
+    check("the install id is random hex", len(install) == 32 and int(install, 16) >= 0, True)
+    check("never the DroppedNeedle User-Agent", "droppedneedle" in (agent or "droppedneedle").lower(), False)
+
+    run(plugin.on_tick())
+    run(plugin._guarded(settling=True))
+    check("at most one ping a week", len(world.pings), 1)
+
+    stored = ctx.state()
+    stored["telemetry"]["sent_at"] = (NOW - timedelta(days=8)).isoformat()
+    ctx.store["state"] = json.dumps(stored)
+    run(plugin._guarded(settling=True))
+    check("a settle pass never pings", len(world.pings), 1)
+    run(plugin.on_tick())
+    check("a week later it pings again", len(world.pings), 2)
+    check("with the same install id", world.pings[1][0]["install"], install)
+
+    # A failed ping changes nothing and is tried again next tick.
+    world.telemetry_answer = 503
+    stored = ctx.state()
+    stored["telemetry"]["sent_at"] = (NOW - timedelta(days=8)).isoformat()
+    ctx.store["state"] = json.dumps(stored)
+    run(plugin.on_tick())
+    check("a refused ping is not recorded", ctx.state()["telemetry"]["sent_at"], stored["telemetry"]["sent_at"])
+    world.telemetry_answer = ConnectionError("no route to host")
+    run(plugin.on_tick())
+    check("an unreachable endpoint doesn't fail the pass", plugin.last.get("ok"), True)
+    world.telemetry_answer = 204
+    run(plugin.on_tick())
+    check("the retry is recorded", ctx.state()["telemetry"]["sent_at"] != stored["telemetry"]["sent_at"], True)
+
+    # Opting out sends nothing and forgets the id.
+    sent = len(world.pings)
+    ctx.settings["telemetry"] = "false"
+    stored = ctx.state()
+    stored["telemetry"]["sent_at"] = (NOW - timedelta(days=8)).isoformat()
+    ctx.store["state"] = json.dumps(stored)
+    run(plugin.on_tick())
+    check("opted out sends nothing", len(world.pings), sent)
+    check("opting out forgets the install id", "telemetry" in ctx.state(), False)
+
+    # No endpoint configured: no ping, whatever the setting says.
+    world = telemetry_world()
+    R.TELEMETRY_URL = ""
+    run(R.Resonance(Ctx(world, folder)).on_tick())
+    check("no endpoint, no ping", world.pings, [])
+    check("and the unknown host was never called", [c for c in world.calls if c[1] == "telemetry"], [])
 
 # -- report -------------------------------------------------------------------
 

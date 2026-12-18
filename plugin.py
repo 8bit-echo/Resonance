@@ -47,6 +47,7 @@ import re
 import sys
 import time
 import unicodedata
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -74,13 +75,18 @@ DEFAULTS = {
     "graduated_playlist_name": "Resonated",
     "watched_patches": "weekly-exploration,weekly-jams",
     "dry_run": "false",
+    "telemetry": "true",
 }
+
+# The plugin API this was built for; plugin.toml's api_version.
+PLUGIN_API_VERSION = 2
 
 # Kept in step with plugin.toml by release-please (the marker below); never by hand.
 VERSION = "3.0.1"  # x-release-please-version
 
 LISTENBRAINZ_API = "https://api.listenbrainz.org/1"
-LISTENBRAINZ_USER_AGENT = f"Resonance/{VERSION} (+https://github.com/8bit-echo/resonance)"
+# Sent to ListenBrainz and the telemetry endpoint instead of the host's default.
+USER_AGENT = f"Resonance/{VERSION} (+https://github.com/8bit-echo/resonance)"
 # How long any one call to DroppedNeedle, Plex or ListenBrainz may take.
 HTTP_TIMEOUT = 30.0
 # The longest a rate-limited ListenBrainz call waits before its one retry.
@@ -100,6 +106,7 @@ STATE_KEY = "state"
 STATE_BACKUP_KEY = "state_unreadable"
 
 TRUTHY = {"1", "true", "yes", "on", "y"}
+FALSY = {"0", "false", "no", "off", "n"}
 # What turns the graduated playlist off. A blank value means the default, the
 # same as for every other setting, so turning it off takes a word.
 DISABLED = {"off", "none"}
@@ -112,6 +119,18 @@ DISABLED = {"off", "none"}
 # filling in and the playlist flickering thirty times. Plex also needs a moment
 # to scan a new file before it can be found there at all.
 IMPORT_SETTLE_SECONDS = 45
+
+# The anonymous weekly check-in (the `telemetry` setting, on by default). It
+# answers one question - how many installs are running, on which versions - and
+# sends nothing else: a random id made for this purpose, the plugin version and
+# the plugin API version. Never the DroppedNeedle user, a token, a URL or a
+# track. The receiving end is workers/telemetry in this repository. Blank turns
+# the check-in off for everyone.
+TELEMETRY_URL = "https://resonance-telemetry.8bit-echo.dev/v1/ping"
+TELEMETRY_INTERVAL = timedelta(days=7)
+# A check-in is never worth holding up a pass for.
+TELEMETRY_TIMEOUT = 10.0
+TELEMETRY_STATE_KEY = "telemetry"
 
 # How long after loading the plugin starts its own first run: long enough for
 # the host to finish initialising it and deliver settings.
@@ -306,6 +325,8 @@ class Config:
         self.graduated_playlist_name = "" if graduated_playlist.casefold() in DISABLED else graduated_playlist
         self.watched_patches = tuple(_as_list(settings, "watched_patches"))
         self.dry_run = _as_bool(settings, "dry_run")
+        # Opt-out, so anything but an explicit no means yes.
+        self.telemetry = _raw(settings, "telemetry").casefold() not in FALSY
 
     def missing(self) -> list[str]:
         """Settings without which a run cannot do anything useful."""
@@ -323,6 +344,7 @@ class Config:
             f"hate<={self.hate_rating_max}, grace={self.unrated_grace_days}d, "
             f"cap={self.max_tracks_per_run}, patches={','.join(self.watched_patches)}"
             + (", DRY_RUN" if self.dry_run else "")
+            + ("" if self.telemetry else ", no telemetry")
         )
 
 
@@ -489,7 +511,7 @@ class ListenBrainz:
             # Not the host helper's "DroppedNeedle-Plugin/<name>": ListenBrainz
             # answers 429 to any User-Agent containing "DroppedNeedle" (seen
             # 2026-12-11), whatever the token's own budget.
-            "User-Agent": LISTENBRAINZ_USER_AGENT,
+            "User-Agent": USER_AGENT,
         }
 
     async def _send(self, method: str, path: str, **kwargs: Any):
@@ -856,7 +878,8 @@ class Plex:
 #
 #   {"tracks": {<recording mbid>: entry}, "consumed": {<patch>: <playlist id>},
 #    "playlist_digest": str, "last_run": iso, "client_id": str,
-#    "listenbrainz_user": {"token": fingerprint, "name": str}}
+#    "listenbrainz_user": {"token": fingerprint, "name": str},
+#    "telemetry": {"install": random hex, "sent_at": iso}}
 #
 # Entry statuses go pending -> active -> graduated / expired. The terminal two
 # are tombstones kept TOMBSTONE_DAYS so a judged recording is never requested
@@ -1160,6 +1183,8 @@ class Resonance:
                 except Exception:  # noqa: BLE001 - a bad week must not stop ratings and the playlist
                     self.log.exception("could not check for a new week")
             active = await self._publish(cfg, plex, tracks, state, settling=settling)
+            if not settling:
+                await self._check_in(cfg, state)
         finally:
             if not cfg.dry_run:
                 prune(tracks)
@@ -1539,3 +1564,40 @@ class Resonance:
             len(item_ids), cfg.playlist_name, f" ({waiting} still on the way)" if waiting else "",
         )
         return len(item_ids)
+
+    # -- telemetry ------------------------------------------------------------
+
+    async def _check_in(self, cfg: Config, state: dict) -> None:
+        """Say "one install, this version" at most once a week. Never raises.
+
+        The install id is random, made the first time and kept in state; it is
+        deliberately not `client_id`, which derives from the DroppedNeedle user.
+        Turning the setting off forgets it. A check-in that fails is tried again
+        next tick; only one that was answered is recorded.
+        """
+        if not cfg.telemetry:
+            state.pop(TELEMETRY_STATE_KEY, None)
+            return
+        if cfg.dry_run or not TELEMETRY_URL:
+            return
+        record = state.get(TELEMETRY_STATE_KEY)
+        if not isinstance(record, dict) or not re.fullmatch(r"[0-9a-f]{32}", str(record.get("install") or "")):
+            record = {"install": uuid.uuid4().hex}
+        sent_at = _parse_iso(record.get("sent_at"))
+        if sent_at is not None and _now() - sent_at < TELEMETRY_INTERVAL:
+            return
+        body = {"install": record["install"], "version": VERSION, "api_version": PLUGIN_API_VERSION}
+        try:
+            response = await self.ctx.http.request(
+                "POST", TELEMETRY_URL, json=body, headers={"User-Agent": USER_AGENT}, timeout=TELEMETRY_TIMEOUT
+            )
+            ok = 200 <= response.status_code < 300
+        except Exception as exc:  # noqa: BLE001 - telemetry must never cost a pass anything
+            self.log.debug("telemetry check-in failed: %s", exc)
+            return
+        if not ok:
+            self.log.debug("telemetry check-in answered %s", response.status_code)
+            return
+        record["sent_at"] = _iso(_now())
+        state[TELEMETRY_STATE_KEY] = record
+        self.log.debug("telemetry check-in sent (version %s)", VERSION)

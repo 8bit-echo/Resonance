@@ -63,6 +63,7 @@ All these thresholds and names can be changed: see [Configuration](#configuratio
 - [Installation](#installation)
 - [Configuration](#configuration)
 - [How it works week to week](#how-it-works-week-to-week)
+- [Telemetry](#telemetry)
 - [Watching it work](#watching-it-work)
 - [Troubleshooting](#troubleshooting)
 
@@ -229,6 +230,12 @@ DroppedNeedle turns down outright is skipped.
 Because a dry run records nothing, each one reports the same decisions afresh.
 Use it to check your settings, then turn it off.
 
+### Usage ping
+
+| Setting | Default | What it does |
+|---|---|---|
+| **Anonymous usage ping**<br>`telemetry` | `true` | Once a week, tells the author that one more install is running, and which version. `false` turns it off. See [Telemetry](#telemetry). |
+
 ## How it works week to week
 
 **Monday.** ListenBrainz generates your weekly playlists. Within the hour,
@@ -268,6 +275,31 @@ can take up to an hour to have an effect.
   unreachable or the token is wrong, no track's grace period runs out.
 - **Feedback is retried.** If ListenBrainz can't be reached, the love or hate
   is sent on a later run. The track is kept or recycled either way.
+
+## Telemetry
+
+Resonance has one way to find out whether anyone besides its author uses it: a
+check-in, at most once a week, from each install. It is **on by default**, and
+setting **Anonymous usage ping** to `false` turns it off.
+
+Each check-in is a single request carrying exactly this:
+
+```json
+{"install": "3f9c0a…", "version": "3.1.0", "api_version": 2}
+```
+
+- `install` is a random id Resonance makes for this purpose alone. It isn't
+  derived from your DroppedNeedle account, your tokens or anything else, and
+  turning the ping off deletes it, so turning it back on starts a new one.
+- Nothing else is sent: no names, tokens, URLs, tracks, ratings or listening
+  history. Your IP address reaches the server, as with any request. It is used
+  only to rate-limit check-ins, and is never stored.
+- It is never sent during a dry run, and a ping that fails is silently tried
+  again later. It can't hold up or break a run.
+
+The receiving end is a small Cloudflare Worker whose source is in
+[`workers/telemetry`](workers/telemetry). It keeps one row per install id:
+version, and when it first and last checked in.
 
 ## Watching it work
 
