@@ -4,7 +4,7 @@
 PLUGIN_API_VERSION = 2
 
 # Kept in step with plugin.toml by release-please (the marker below); never by hand.
-VERSION = "3.0.1"  # x-release-please-version
+VERSION = "3.1.0"  # x-release-please-version
 
 
 # Sent to ListenBrainz and the telemetry endpoint instead of the host's default.
