@@ -1,6 +1,6 @@
 """Tests for Resonance that need no DroppedNeedle, Plex or ListenBrainz.
 
-plugin.py imports only the standard library, so it loads directly. The pure
+The plugin imports only the standard library, so it loads directly. The pure
 parts are tested as functions; the run is tested end to end against fakes of
 the three HTTP APIs and of the ctx the host's Python helper builds.
 
@@ -22,6 +22,9 @@ spec = importlib.util.spec_from_file_location("resonance_plugin", ROOT / "plugin
 R = importlib.util.module_from_spec(spec)
 sys.modules["resonance_plugin"] = R
 spec.loader.exec_module(R)
+# plugin.py has put the package on sys.path. The pure parts are tested in the
+# modules that hold them; R is the entrypoint, as the host sees it.
+from resonance import core, lifecycle, listenbrainz, matching, util  # noqa: E402
 
 FAILURES = []
 
@@ -72,7 +75,7 @@ check("README documents every setting", [k for k in R.DEFAULTS if f"`{k}`" not i
 # release-please bumps each of these; they only ever move together.
 versions = {
     "plugin.toml": manifest["plugin"]["version"],
-    "plugin.py": R.VERSION,
+    "resonance/constants.py": R.VERSION,
     "version.txt": (ROOT / "version.txt").read_text().strip(),
     ".release-please-manifest.json": json.loads((ROOT / ".release-please-manifest.json").read_text())["."],
 }
@@ -143,7 +146,7 @@ def lb_listing(*entries):
                     "identifier": f"https://listenbrainz.org/playlist/{pid}",
                     "date": date,
                     "extension": {
-                        R.JSPF_EXTENSION: {"additional_metadata": {"algorithm_metadata": {"source_patch": patch}}}
+                        listenbrainz.JSPF_EXTENSION: {"additional_metadata": {"algorithm_metadata": {"source_patch": patch}}}
                     },
                 }
             }
@@ -152,7 +155,7 @@ def lb_listing(*entries):
     }
 
 
-listing = R.summarize_playlists(
+listing = listenbrainz.summarize_playlists(
     lb_listing(
         ("old", (NOW - timedelta(days=7)).isoformat(), "weekly-jams"),
         ("new", NOW.isoformat(), "weekly-jams"),
@@ -161,9 +164,9 @@ listing = R.summarize_playlists(
     )
 )
 check("summarize ids", [p["playlist_id"] for p in listing], ["old", "new", "exp", "daily"])
-newest = R.newest_per_patch(listing, ("weekly-exploration", "weekly-jams"))
+newest = listenbrainz.newest_per_patch(listing, ("weekly-exploration", "weekly-jams"))
 check("newest per patch", {k: v["playlist_id"] for k, v in newest.items()}, {"weekly-jams": "new", "weekly-exploration": "exp"})
-check("garbage listing", R.summarize_playlists({"playlists": [None, {}]}), [])
+check("garbage listing", listenbrainz.summarize_playlists({"playlists": [None, {}]}), [])
 
 
 def lb_track(mbid, title, artist="Artist", album="Album", duration=200_000):
@@ -181,7 +184,7 @@ def lb_track(mbid, title, artist="Artist", album="Album", duration=200_000):
     }
 
 
-tracks = R.playlist_tracks({"playlist": {"track": [lb_track("m1", "Song"), {"identifier": "nope", "title": "x"}]}})
+tracks = listenbrainz.playlist_tracks({"playlist": {"track": [lb_track("m1", "Song"), {"identifier": "nope", "title": "x"}]}})
 check("playlist tracks keep recordings only", [t["recording_mbid"] for t in tracks], ["m1"])
 check("duration to seconds", tracks[0]["duration_seconds"], 200)
 check("artist mbid", tracks[0]["artist_mbid"], "art-1")
@@ -193,27 +196,27 @@ section("decide")
 cfg = R.Config({})
 fresh = NOW - timedelta(days=1)
 old = NOW - timedelta(days=15)
-check("3 stars graduates", R.decide(6.0, fresh, cfg, NOW), R.GRADUATE)
-check("5 stars graduates", R.decide(10.0, fresh, cfg, NOW), R.GRADUATE)
-check("2 stars expires at once", R.decide(4.0, fresh, cfg, NOW), R.EXPIRE)
-check("half star expires at once", R.decide(1.0, fresh, cfg, NOW), R.EXPIRE)
-check("unrated waits", R.decide(None, fresh, cfg, NOW), R.KEEP)
-check("cleared rating waits", R.decide(0.0, fresh, cfg, NOW), R.KEEP)
-check("unrated expires after 14d", R.decide(None, old, cfg, NOW), R.EXPIRE)
-check("13 days still waits", R.decide(None, NOW - timedelta(days=13), cfg, NOW), R.KEEP)
-check("unknown start never expires", R.decide(None, None, cfg, NOW), R.KEEP)
+check("3 stars graduates", lifecycle.decide(6.0, fresh, cfg, NOW), lifecycle.GRADUATE)
+check("5 stars graduates", lifecycle.decide(10.0, fresh, cfg, NOW), lifecycle.GRADUATE)
+check("2 stars expires at once", lifecycle.decide(4.0, fresh, cfg, NOW), lifecycle.EXPIRE)
+check("half star expires at once", lifecycle.decide(1.0, fresh, cfg, NOW), lifecycle.EXPIRE)
+check("unrated waits", lifecycle.decide(None, fresh, cfg, NOW), lifecycle.KEEP)
+check("cleared rating waits", lifecycle.decide(0.0, fresh, cfg, NOW), lifecycle.KEEP)
+check("unrated expires after 14d", lifecycle.decide(None, old, cfg, NOW), lifecycle.EXPIRE)
+check("13 days still waits", lifecycle.decide(None, NOW - timedelta(days=13), cfg, NOW), lifecycle.KEEP)
+check("unknown start never expires", lifecycle.decide(None, None, cfg, NOW), lifecycle.KEEP)
 
 section("feedback_score")
 
-check("5 stars love", R.feedback_score(10.0, cfg), 1)
-check("4 stars love", R.feedback_score(8.0, cfg), 1)
-check("3.5 stars nothing", R.feedback_score(7.0, cfg), None)
-check("3 stars nothing", R.feedback_score(6.0, cfg), None)
-check("2.5 stars nothing", R.feedback_score(5.0, cfg), None)
-check("2 stars hate", R.feedback_score(4.0, cfg), -1)
-check("1 star hate", R.feedback_score(2.0, cfg), -1)
-check("cleared is not a hate", R.feedback_score(0.0, cfg), None)
-check("unrated nothing", R.feedback_score(None, cfg), None)
+check("5 stars love", lifecycle.feedback_score(10.0, cfg), 1)
+check("4 stars love", lifecycle.feedback_score(8.0, cfg), 1)
+check("3.5 stars nothing", lifecycle.feedback_score(7.0, cfg), None)
+check("3 stars nothing", lifecycle.feedback_score(6.0, cfg), None)
+check("2.5 stars nothing", lifecycle.feedback_score(5.0, cfg), None)
+check("2 stars hate", lifecycle.feedback_score(4.0, cfg), -1)
+check("1 star hate", lifecycle.feedback_score(2.0, cfg), -1)
+check("cleared is not a hate", lifecycle.feedback_score(0.0, cfg), None)
+check("unrated nothing", lifecycle.feedback_score(None, cfg), None)
 
 # -- state --------------------------------------------------------------------
 
@@ -224,18 +227,18 @@ pool = {
     "b": {"status": "graduated", "decided_at": (NOW - timedelta(days=10)).isoformat()},
     "c": {"status": "pending"},
 }
-check("prune drops old tombstones", R.prune(pool), 1)
+check("prune drops old tombstones", lifecycle.prune(pool), 1)
 check("prune keeps the rest", sorted(pool), ["b", "c"])
 
 # -- Plex matching ------------------------------------------------------------
 
 section("norm_text")
 
-check("feat stripped", R.norm_text("Shivering (feat. Spiritbox)", strip_feat=True), "shivering")
-check("ft stripped", R.norm_text("Song ft. X", strip_feat=True), "song")
-check("accents", R.norm_text("Beyoncé"), "beyonce")
-check("ampersand", R.norm_text("Simon & Garfunkel"), "simon and garfunkel")
-check("feat kept when not asked", R.norm_text("A feat B"), "a feat b")
+check("feat stripped", matching.norm_text("Shivering (feat. Spiritbox)", strip_feat=True), "shivering")
+check("ft stripped", matching.norm_text("Song ft. X", strip_feat=True), "song")
+check("accents", matching.norm_text("Beyoncé"), "beyonce")
+check("ampersand", matching.norm_text("Simon & Garfunkel"), "simon and garfunkel")
+check("feat kept when not asked", matching.norm_text("A feat B"), "a feat b")
 
 section("match_plex")
 
@@ -251,32 +254,32 @@ want = {
     "title": "Song", "album_title": "Album", "artist_name": "Artist",
     "track_number": 1, "disc_number": 1, "duration_seconds": 200.4,
 }
-found, why = R.match_plex(want, [cand("1"), cand("2", album="Live")])
+found, why = matching.match_plex(want, [cand("1"), cand("2", album="Live")])
 check("strict match", found and found["item_id"], "1")
-found, why = R.match_plex(want, [cand("1"), cand("2")])
+found, why = matching.match_plex(want, [cand("1"), cand("2")])
 check("two identical is ambiguous", found, None)
 check("ambiguous says so", why.startswith("ambiguous"), True)
-found, _ = R.match_plex(want, [cand("1", album="Album (Deluxe)")])
+found, _ = matching.match_plex(want, [cand("1", album="Album (Deluxe)")])
 check("loose match on artist and duration", found and found["item_id"], "1")
-found, _ = R.match_plex(want, [cand("1", album="Album (Deluxe)", duration=260.0)])
+found, _ = matching.match_plex(want, [cand("1", album="Album (Deluxe)", duration=260.0)])
 check("loose needs the duration", found, None)
-found, _ = R.match_plex(want, [cand("1", album="Album (Deluxe)", artist="Someone Else")])
+found, _ = matching.match_plex(want, [cand("1", album="Album (Deluxe)", artist="Someone Else")])
 check("loose needs the artist", found, None)
-found, _ = R.match_plex(want, [cand("1", album="Album (Deluxe)", artist="Artist and Friends")])
+found, _ = matching.match_plex(want, [cand("1", album="Album (Deluxe)", artist="Artist and Friends")])
 check("loose accepts a fuller credit", found and found["item_id"], "1")
-found, _ = R.match_plex(want, [cand("1", album="Album (Deluxe)", artist="Artistry")])
+found, _ = matching.match_plex(want, [cand("1", album="Album (Deluxe)", artist="Artistry")])
 check("loose needs whole words of the artist", found, None)
-found, _ = R.match_plex({**want, "duration_seconds": None}, [cand("1", album="Other")])
+found, _ = matching.match_plex({**want, "duration_seconds": None}, [cand("1", album="Other")])
 check("loose without a duration refuses", found, None)
-found, _ = R.match_plex(want, [cand("1", index=2)])
+found, _ = matching.match_plex(want, [cand("1", index=2)])
 check("wrong track number falls to loose", found and found["item_id"], "1")
-found, _ = R.match_plex(want, [cand("1", index=2), cand("2", index=1, album="Other")])
+found, _ = matching.match_plex(want, [cand("1", index=2), cand("2", index=1, album="Other")])
 check("loose ambiguity refuses", found, None)
-found, _ = R.match_plex({**want, "title": "Song (feat. X)"}, [cand("1")])
+found, _ = matching.match_plex({**want, "title": "Song (feat. X)"}, [cand("1")])
 check("feat in DN title still matches", found and found["item_id"], "1")
-found, _ = R.match_plex(want, [cand("1", title="Song (Live)")])
+found, _ = matching.match_plex(want, [cand("1", title="Song (Live)")])
 check("different title no match", found, None)
-check("plex candidate maps fields", R.plex_candidate(
+check("plex candidate maps fields", matching.plex_candidate(
     {"ratingKey": 5, "title": "T", "parentTitle": "A", "grandparentTitle": "G", "originalTitle": "O",
      "index": 3, "parentIndex": 1, "duration": 1500, "userRating": 8}
 ), {"item_id": "5", "title": "T", "album": "A", "artists": ["O", "G"], "index": 3, "disc": 1,
@@ -468,9 +471,9 @@ def run(coro):
     return asyncio.run(coro)
 
 
-R.LISTENBRAINZ_API = "http://lb/1"
-R.TELEMETRY_URL = "http://telemetry/v1/ping"
-R.RATE_LIMIT_WAIT_MAX = 0.0
+listenbrainz.LISTENBRAINZ_API = "http://lb/1"
+core.TELEMETRY_URL = "http://telemetry/v1/ping"
+listenbrainz.RATE_LIMIT_WAIT_MAX = 0.0
 
 with tempfile.TemporaryDirectory() as tmp:
     folder = Path(tmp)
@@ -579,7 +582,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check("is_configured", R.Resonance(bare).is_configured(), False)
 
     # Built inside the host's loop, it starts a run of its own.
-    R.STARTUP_DELAY_SECONDS = 0
+    core.STARTUP_DELAY_SECONDS = 0
     fresh_world = World()
     fresh_world.lb_playlists["w"] = (NOW.isoformat(), "weekly-exploration", [lb_track("boot", "Boot")])
 
@@ -612,7 +615,7 @@ with tempfile.TemporaryDirectory() as tmp:
     plugin.running = "running"
     check("health while running", plugin.health_check()["message"], "Running...")
     plugin.running = ""
-    plugin.last = {"at": R._iso(R._now()), "ok": False, "summary": "failed: boom"}
+    plugin.last = {"at": util._iso(util._now()), "ok": False, "summary": "failed: boom"}
     check("health after a failure", plugin.health_check()["status"], "error")
     check("log file written to the data folder", (folder / "data" / "logs" / "resonance.log").exists(), True)
 
@@ -850,7 +853,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # No endpoint configured: no ping, whatever the setting says.
     world = telemetry_world()
-    R.TELEMETRY_URL = ""
+    core.TELEMETRY_URL = ""
     run(R.Resonance(Ctx(world, folder)).on_tick())
     check("no endpoint, no ping", world.pings, [])
     check("and the unknown host was never called", [c for c in world.calls if c[1] == "telemetry"], [])
