@@ -836,6 +836,18 @@ with tempfile.TemporaryDirectory() as tmp:
     check("opted out sends nothing", len(world.pings), sent)
     check("opting out forgets the install id", "telemetry" in ctx.state(), False)
 
+    # A first check-in whose answer is lost keeps its id for the retry.
+    world = telemetry_world()
+    world.telemetry_answer = TimeoutError("read timed out")
+    ctx = Ctx(world, folder)
+    plugin = R.Resonance(ctx)
+    run(plugin.on_tick())
+    kept = ctx.state().get("telemetry", {})
+    check("a lost first answer keeps the id", "sent_at" not in kept and len(kept.get("install", "")) == 32, True)
+    world.telemetry_answer = 204
+    run(plugin.on_tick())
+    check("and the retry uses it", world.pings[-1][0]["install"], kept.get("install"))
+
     # No endpoint configured: no ping, whatever the setting says.
     world = telemetry_world()
     R.TELEMETRY_URL = ""
